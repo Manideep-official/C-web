@@ -1,0 +1,28 @@
+
+version: '3'
+services:
+  backend:
+    image: node:18-alpine
+    working_dir: /app
+    volumes:
+      - ./backend:/app
+      - ./backend/data:/app/data
+      - ./backend/uploads:/app/uploads
+    ports:
+      - "3000:3000"
+    command: sh -c "npm install && npm start"
+    networks:
+      - certivault-net
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    # This runs the permanent tunnel using the token from the .env file
+    command: tunnel run --token ${TUNNEL_TOKEN}
+    restart: always
+    depends_on:
+      - backend
+    networks:
+      - certivault-net
+
+networks:
+  certivault-net:

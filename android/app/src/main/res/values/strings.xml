@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Students_ERA</string>
+    <string name="title_activity_main">Students_ERA</string>
+    <string name="package_name">com.students.era</string>
+    <string name="custom_url_scheme">com.students.era</string>
+</resources>
