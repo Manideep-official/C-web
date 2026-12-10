@@ -12,12 +12,12 @@ interface CachedMediaProps {
     autoPlay?: boolean;
 }
 
-function extractUploadsPath(url: string): string | null {
+function extractBackendMediaPath(url: string): string | null {
     if (!url) return null;
-    const idx = url.indexOf('/uploads/');
-    if (idx !== -1) {
-        return url.substring(idx);
-    }
+    const uploadsIdx = url.indexOf('/uploads/');
+    if (uploadsIdx !== -1) return url.substring(uploadsIdx);
+    const b2Idx = url.indexOf('/b2/');
+    if (b2Idx !== -1) return url.substring(b2Idx);
     return null;
 }
 
@@ -27,17 +27,17 @@ function resolveMediaUrl(url: string): string {
         return url;
     }
 
-    const uploadsPath = extractUploadsPath(url);
+    const mediaPath = extractBackendMediaPath(url);
     if (
-        uploadsPath &&
+        mediaPath &&
         !url.includes('backblazeb2.com') &&
         !url.includes('.r2.dev') &&
         !url.includes('r2.cloudflarestorage.com')
     ) {
         if (typeof window !== 'undefined' && window.location.hostname === 'localhost' && !Capacitor.isNativePlatform()) {
-            return `/api-proxy${uploadsPath}`;
+            return `/api-proxy${mediaPath}`;
         }
-        return `${getApiUrl()}${uploadsPath}`;
+        return `${getApiUrl()}${mediaPath}`;
     }
 
     return url;
@@ -87,7 +87,11 @@ export const CachedMedia: React.FC<CachedMediaProps> = ({ attachment, className,
                     return;
                 }
 
-                const response = await fetch(resolvedUrl);
+                let response = await fetch(resolvedUrl);
+                if (!response.ok && attachment.key) {
+                    const refreshUrl = resolveMediaUrl(`/b2/${attachment.key}`);
+                    response = await fetch(refreshUrl);
+                }
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
                 }

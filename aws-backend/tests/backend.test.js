@@ -98,7 +98,7 @@ test('Backblaze B2 validation, region parsing, and presigned URL generation', as
     process.env.B2_APPLICATION_KEY = 'K004testapplicationkey';
     process.env.B2_BUCKET_NAME = 'c-web-certificates';
     process.env.B2_ENDPOINT = 'https://s3.us-west-004.backblazeb2.com';
-    process.env.B2_PUBLIC_URL = 'https://f004.backblazeb2.com/file/c-web-certificates';
+    process.env.B2_PUBLIC_URL = '';
 
     assert.equal(b2.isB2Configured(), true);
     const presigned = await b2.createPresignedUpload({
@@ -109,8 +109,15 @@ test('Backblaze B2 validation, region parsing, and presigned URL generation', as
     });
     assert.equal(presigned.mode, 'b2-presigned');
     assert.ok(presigned.uploadUrl.startsWith('https://s3.us-west-004.backblazeb2.com/c-web-certificates/certificates/s_22kn1a6101/'));
-    assert.ok(presigned.publicUrl.startsWith('https://f004.backblazeb2.com/file/c-web-certificates/certificates/s_22kn1a6101/'));
+    assert.ok(presigned.publicUrl.startsWith('/b2/certificates/s_22kn1a6101/'));
     assert.equal(presigned.uploadUrl.includes('x-amz-checksum-crc32'), false);
+
+    const signedCert = await b2.signCertificateAttachments({
+        id: 'cert1',
+        attachments: [{ id: 'att1', url: presigned.publicUrl, key: presigned.key, type: 'image' }]
+    });
+    assert.ok(signedCert.attachments[0].url.startsWith('https://s3.us-west-004.backblazeb2.com/c-web-certificates/certificates/s_22kn1a6101/'));
+    assert.ok(signedCert.attachments[0].url.includes('X-Amz-Signature='));
 });
 
 test('mapUserRow sanitizes peer PII and mapCertificateRow normalizes MySQL booleans/dates', () => {

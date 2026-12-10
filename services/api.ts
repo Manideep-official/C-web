@@ -99,7 +99,7 @@ function normalizeCertificateUrls(cert: Certificate): Certificate {
     ...cert,
     attachments: cert.attachments
       .map((att) => {
-        if (att.url && att.url.startsWith('/uploads/')) {
+        if (att.url && (att.url.startsWith('/uploads/') || att.url.startsWith('/b2/'))) {
           return { ...att, url: `${API_URL}${att.url}` };
         }
         return att;
@@ -347,8 +347,12 @@ export const api = {
       presignData.uploadUrl
     ) {
       await uploadViaPresignedPut(presignData.uploadUrl, file, contentType, onProgress);
+      const resolvedUrl =
+        presignData.publicUrl && presignData.publicUrl.startsWith('/')
+          ? `${API_URL}${presignData.publicUrl}`
+          : presignData.publicUrl;
       return {
-        url: presignData.publicUrl,
+        url: resolvedUrl,
         id: presignData.id,
         key: presignData.key,
       };

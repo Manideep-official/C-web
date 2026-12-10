@@ -10,7 +10,7 @@ Production Express + Socket.IO backend backed by **MySQL 8** (Docker Compose on 
   - Faculty/Admin (`role === 'FACULTY'`) can view full student profiles, verify certificates (`PATCH /certificates/:id/verify`), update student academic records, and run Excel bulk imports (`POST /admin/bulk-import`).
   - Authenticated Socket.IO connections receive scoped updates without leaking student PII (`email`, `mobile`, `bio`) to peer students.
   - `GET /verify/:id` remains public for certificate QR/link verification.
-- **Backblaze B2 Presigned Uploads (`POST /uploads/presign`)**: Backend validates JWT, MIME type, and file size, then returns a short-lived (5-minute) presigned S3-compatible Backblaze B2 `PUT` URL scoped to `certificates/<userId>/...`. B2 keys stay private on EC2. Falls back to `/upload` local disk if B2 variables are blank.
+- **Backblaze B2 Private Bucket Presigned Uploads (`POST /uploads/presign`)**: Backend validates JWT, MIME type, and file size, then returns a short-lived (5-minute) presigned S3-compatible Backblaze B2 `PUT` URL scoped to `certificates/<userId>/...`. Reads are served via short-lived presigned B2 `GET` URLs (`GetObjectCommand`) and `/b2/*`, so your Backblaze bucket stays **Private** and `B2_PUBLIC_URL` is not needed. Falls back to `/upload` local disk if B2 credentials are blank.
 
 ---
 
@@ -18,8 +18,8 @@ Production Express + Socket.IO backend backed by **MySQL 8** (Docker Compose on 
 
 1. In Backblaze Dashboard → **Buckets → Create a Bucket**:
    - Name: e.g. `c-web-certificates`
-   - Files in Bucket are: **Public** (so certificate images/videos load cleanly in the web app, APK, and `/verify/:id` page).
-   - Note the **Endpoint** shown on the bucket (e.g. `s3.us-west-004.backblazeb2.com`) and friendly public base URL (`https://f004.backblazeb2.com/file/c-web-certificates` — check any uploaded file's Friendly URL in B2 to confirm `f004` vs `f005`/`f002`).
+   - Files in Bucket are: **Private** (recommended—no `B2_PUBLIC_URL` needed; the backend issues presigned `GET` URLs automatically).
+   - Note the **Endpoint** shown on the bucket (e.g. `s3.us-west-004.backblazeb2.com`).
 2. Under **Bucket Settings → CORS Rules**, allow S3-API presigned `PUT` uploads from browsers and mobile APKs:
    - Use Backblaze's custom CORS JSON (or **Share everything in this bucket with every origin** for `s3_put`, `s3_get`, `s3_head`):
      ```json

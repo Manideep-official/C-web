@@ -34,7 +34,7 @@ function normalizeData(data: any) {
       if (!cert.attachments) return;
       cert.attachments = cert.attachments
         .map((att: any) => {
-          if (att.url && att.url.startsWith('/uploads/')) {
+          if (att.url && (att.url.startsWith('/uploads/') || att.url.startsWith('/b2/'))) {
             return { ...att, url: `${WS_URL}${att.url}` };
           }
           return att;

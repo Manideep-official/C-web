@@ -141,10 +141,11 @@ io.on('connection', async (socket) => {
     console.log(`  🔌 WS connected (${connectedClients} online) — ${user.rollNumber} [${user.role}]`);
 
     try {
-        const [users, certificates] = await Promise.all([
+        const [users, rawCertificates] = await Promise.all([
             db.getUsersForRequester(user),
             db.getCertificates()
         ]);
+        const certificates = await b2.signCertificateList(rawCertificates);
         socket.emit('sync_state', { users, certificates });
     } catch (err) {
         console.warn('  ⚠️ WS initial state error:', err.message);
@@ -175,13 +176,39 @@ function broadcastUserDelta(fullUser) {
     io.to('role:STUDENT').except(`user:${fullUser.id}`).emit('db_delta', { users: [sanitized], certificates: [] });
 }
 
-function broadcastCertDelta(cert) {
-    io.emit('db_delta', { users: [], certificates: [cert] });
+async function broadcastCertDelta(cert) {
+    try {
+        const signed = await b2.signCertificateAttachments(cert);
+        io.emit('db_delta', { users: [], certificates: [signed] });
+    } catch (_) {
+        io.emit('db_delta', { users: [], certificates: [cert] });
+    }
 }
 
 function broadcastCertDeleted(certId) {
     io.emit('cert_deleted', { id: certId });
 }
+
+app.get('/b2/*', async (req, res) => {
+    try {
+        const key = req.params[0];
+        if (!key || !b2.isB2Configured()) {
+            return res.status(404).json({ error: 'Media not found.' });
+        }
+        const active = await db.findActiveAttachmentByKey(key);
+        if (!active) {
+            return res.status(404).json({ error: 'Media not found or deleted.' });
+        }
+        const signedUrl = await b2.createPresignedGetUrl(key, 3600);
+        if (!signedUrl) {
+            return res.status(404).json({ error: 'Media unavailable.' });
+        }
+        res.set('Cache-Control', 'private, max-age=300');
+        return res.redirect(302, signedUrl);
+    } catch (err) {
+        return res.status(500).json({ error: 'Failed to sign media URL.' });
+    }
+});
 
 // ============================================================
 //  PUBLIC ROUTES (/health, /, /verify/:id)
@@ -189,10 +216,13 @@ function broadcastCertDeleted(certId) {
 app.get('/health', async (req, res) => {
     try {
         await db.pool.execute('SELECT 1');
+        const cfg = b2.getB2Config();
         return res.status(200).json({
             status: 'ok',
             db: 'mysql',
-            storage: b2.isB2Configured() ? 'backblaze-b2' : 'local-disk',
+            storage: b2.isB2Configured()
+                ? (cfg.publicUrl ? 'backblaze-b2-public' : 'backblaze-b2-private')
+                : 'local-disk',
             uptime: Math.floor(process.uptime()),
             clients: connectedClients,
             timestamp: new Date().toISOString()
@@ -207,7 +237,10 @@ app.get('/health', async (req, res) => {
 
 app.get('/', (req, res) => {
     const publicBase = getPublicBase(req) || `http://localhost:${PORT}`;
-    const storageMode = b2.isB2Configured() ? 'Backblaze B2' : 'Local Disk Fallback';
+    const cfg = b2.getB2Config();
+    const storageMode = b2.isB2Configured()
+        ? (cfg.publicUrl ? 'Backblaze B2 (Public)' : 'Backblaze B2 (Private)')
+        : 'Local Disk Fallback';
     res.send(`
         <!DOCTYPE html>
         <html lang="en">
@@ -253,7 +286,8 @@ app.get('/', (req, res) => {
 
 app.get('/verify/:id', async (req, res) => {
     try {
-        const cert = await db.getCertificateById(req.params.id);
+        const rawCert = await db.getCertificateById(req.params.id);
+        const cert = await b2.signCertificateAttachments(rawCert);
         if (!cert) {
             return res.status(404).send(`
                 <!DOCTYPE html>
@@ -470,10 +504,11 @@ app.get('/auth/me', requireAuth, async (req, res) => {
 // ============================================================
 app.get('/bootstrap', requireAuth, async (req, res) => {
     try {
-        const [users, certificates] = await Promise.all([
+        const [users, rawCertificates] = await Promise.all([
             db.getUsersForRequester(req.user),
             db.getCertificates()
         ]);
+        const certificates = await b2.signCertificateList(rawCertificates);
         return res.json({ users, certificates });
     } catch (err) {
         console.error('  ❌ Bootstrap error:', err.message);
@@ -524,9 +559,10 @@ app.patch('/users/:id', requireAuth, requireFaculty, async (req, res) => {
 app.get('/certificates', requireAuth, async (req, res) => {
     try {
         const { studentId } = req.query;
-        const certificates = await db.getCertificates({
+        const rawCertificates = await db.getCertificates({
             studentId: studentId ? String(studentId) : undefined
         });
+        const certificates = await b2.signCertificateList(rawCertificates);
         return res.json({ certificates });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to load certificates.' });
@@ -552,7 +588,7 @@ app.post('/certificates', requireAuth, async (req, res) => {
             ? body.id
             : crypto.randomBytes(6).toString('hex');
 
-        const created = await db.createCertificateWithAttachments(
+        const createdRaw = await db.createCertificateWithAttachments(
             {
                 id: certId,
                 studentId: targetStudentId,
@@ -572,7 +608,9 @@ app.post('/certificates', requireAuth, async (req, res) => {
             Array.isArray(body.attachments) ? body.attachments : []
         );
 
-        broadcastCertDelta(created);
+        const created = await b2.signCertificateAttachments(createdRaw);
+
+        await broadcastCertDelta(createdRaw);
         return res.status(201).json({ certificate: created });
     } catch (err) {
         if (err.code === 'ER_DUP_ENTRY') {
@@ -608,12 +646,13 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
             verified: isFaculty ? body.verified : existing.verified
         };
 
-        const updated = await db.updateCertificateWithAttachments(
+        const updatedRaw = await db.updateCertificateWithAttachments(
             req.params.id,
             updates,
             Array.isArray(body.attachments) ? body.attachments : undefined
         );
-        broadcastCertDelta(updated);
+        const updated = await b2.signCertificateAttachments(updatedRaw);
+        await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
         console.error('  ❌ Update certificate error:', err.message);
@@ -627,9 +666,10 @@ app.patch('/certificates/:id/verify', requireAuth, requireFaculty, async (req, r
         if (typeof verified !== 'boolean') {
             return res.status(400).json({ error: '`verified` boolean is required.' });
         }
-        const updated = await db.verifyCertificate(req.params.id, verified, req.user.sub);
-        if (!updated) return res.status(404).json({ error: 'Certificate not found.' });
-        broadcastCertDelta(updated);
+        const updatedRaw = await db.verifyCertificate(req.params.id, verified, req.user.sub);
+        if (!updatedRaw) return res.status(404).json({ error: 'Certificate not found.' });
+        const updated = await b2.signCertificateAttachments(updatedRaw);
+        await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to verify certificate.' });
@@ -744,12 +784,13 @@ app.post('/admin/bulk-import', requireAuth, requireFaculty, async (req, res) => 
                 if (!exists) continue;
                 knownUserIds.add(c.studentId);
             }
-            const savedCert = await db.createCertificateWithAttachments(
+            const savedRaw = await db.createCertificateWithAttachments(
                 { ...c, verified: true },
                 Array.isArray(c.attachments) ? c.attachments : []
             );
+            const savedCert = await b2.signCertificateAttachments(savedRaw);
             importedCerts.push(savedCert);
-            broadcastCertDelta(savedCert);
+            await broadcastCertDelta(savedRaw);
         }
 
         return res.json({ users: importedUsers, certificates: importedCerts });

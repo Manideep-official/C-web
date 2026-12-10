@@ -73,9 +73,12 @@ export interface AppData {
  * displayed across sessions and devices.
  */
 export const isRemoteUrl = (url: string): boolean => {
-  // Only full absolute URLs are truly "remote" and displayable across devices
-  // Relative paths like /uploads/... are NOT remote — they need API_URL prefix
-  return url.startsWith('http://') || url.startsWith('https://');
+  return (
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('/b2/') ||
+    url.startsWith('/uploads/')
+  );
 };
 
 /**

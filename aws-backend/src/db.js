@@ -239,10 +239,28 @@ async function getCertificateById(certId, { includeDeleted = false, conn = pool 
 
 function sanitizeAttachmentUrl(url) {
     if (!url || typeof url !== 'string') return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('/uploads/')) {
+    if (
+        url.startsWith('http://') ||
+        url.startsWith('https://') ||
+        url.startsWith('/uploads/') ||
+        url.startsWith('/b2/')
+    ) {
         return url;
     }
     return '';
+}
+
+function normalizeAttachmentRecord(att) {
+    let key = att?.key ? String(att.key) : '';
+    let url = sanitizeAttachmentUrl(att?.url);
+    if (!key && url.includes('/b2/')) {
+        key = url.slice(url.indexOf('/b2/') + 4).split('?')[0];
+    }
+    // Always store canonical non-expiring /b2/<key> path when backed by private B2
+    if (key && !process.env.B2_PUBLIC_URL) {
+        url = `/b2/${key}`;
+    }
+    return { key: key || null, url };
 }
 
 async function createCertificateWithAttachments(cert, attachments = []) {
@@ -275,7 +293,7 @@ async function createCertificateWithAttachments(cert, attachments = []) {
 
         for (let i = 0; i < attachments.length; i++) {
             const att = attachments[i];
-            const cleanUrl = sanitizeAttachmentUrl(att?.url);
+            const { key, url: cleanUrl } = normalizeAttachmentRecord(att);
             if (!cleanUrl || !att?.id) continue;
             const attType = att.type === 'video' ? 'video' : 'image';
             await conn.execute(
@@ -286,7 +304,7 @@ async function createCertificateWithAttachments(cert, attachments = []) {
                    object_key = COALESCE(VALUES(object_key), object_key),
                    type = VALUES(type),
                    sort_order = VALUES(sort_order)`,
-                [att.id, cert.id, cleanUrl, att.key || null, attType, i]
+                [att.id, cert.id, cleanUrl, key, attType, i]
             );
         }
 
@@ -345,13 +363,13 @@ async function updateCertificateWithAttachments(certId, updates, attachments) {
             await conn.execute('DELETE FROM attachments WHERE certificate_id = ?', [certId]);
             for (let i = 0; i < attachments.length; i++) {
                 const att = attachments[i];
-                const cleanUrl = sanitizeAttachmentUrl(att?.url);
+                const { key, url: cleanUrl } = normalizeAttachmentRecord(att);
                 if (!cleanUrl || !att?.id) continue;
                 const attType = att.type === 'video' ? 'video' : 'image';
                 await conn.execute(
                     `INSERT INTO attachments (id, certificate_id, url, object_key, type, sort_order)
                      VALUES (?, ?, ?, ?, ?, ?)`,
-                    [att.id, certId, cleanUrl, att.key || null, attType, i]
+                    [att.id, certId, cleanUrl, key, attType, i]
                 );
             }
         }
@@ -430,6 +448,18 @@ async function upsertValidStudentAccount({ rollNumber, email, secretHash, name, 
     );
 }
 
+async function findActiveAttachmentByKey(objectKey) {
+    const [rows] = await pool.execute(
+        `SELECT a.id, a.object_key
+         FROM attachments a
+         INNER JOIN certificates c ON c.id = a.certificate_id
+         WHERE a.object_key = ? AND c.is_deleted = FALSE
+         LIMIT 1`,
+        [objectKey]
+    );
+    return rows[0] || null;
+}
+
 module.exports = {
     pool,
     toMysqlDate,
@@ -448,6 +478,7 @@ module.exports = {
     updateCertificateWithAttachments,
     verifyCertificate,
     softDeleteCertificate,
+    findActiveAttachmentByKey,
     findValidAdmin,
     findValidStudent,
     upsertValidStudentAccount
