@@ -31,14 +31,19 @@ function extractRegionFromEndpoint(endpoint) {
     return match ? match[1] : '';
 }
 
+function cleanEnv(val) {
+    if (!val) return '';
+    return String(val).trim().replace(/^["']|["']$/g, '');
+}
+
 function getB2Config() {
-    const keyId = process.env.B2_KEY_ID || '';
-    const applicationKey = process.env.B2_APPLICATION_KEY || '';
-    const bucket = process.env.B2_BUCKET_NAME || '';
-    const rawEndpoint = (process.env.B2_ENDPOINT || '').replace(/\/+$/, '');
-    const region = process.env.B2_REGION || extractRegionFromEndpoint(rawEndpoint) || 'us-west-004';
+    const keyId = cleanEnv(process.env.B2_KEY_ID);
+    const applicationKey = cleanEnv(process.env.B2_APPLICATION_KEY);
+    const bucket = cleanEnv(process.env.B2_BUCKET_NAME);
+    const rawEndpoint = cleanEnv(process.env.B2_ENDPOINT).replace(/\/+$/, '');
+    const region = cleanEnv(process.env.B2_REGION) || extractRegionFromEndpoint(rawEndpoint) || 'us-west-004';
     const endpoint = rawEndpoint || (region ? `https://s3.${region}.backblazeb2.com` : '');
-    const publicUrl = (process.env.B2_PUBLIC_URL || '').replace(/\/+$/, '');
+    const publicUrl = cleanEnv(process.env.B2_PUBLIC_URL).replace(/\/+$/, '');
 
     return { keyId, applicationKey, bucket, region, endpoint, publicUrl };
 }
