@@ -734,6 +734,7 @@ app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
                 contentType: req.file.mimetype,
                 originalName: req.file.originalname
             });
+            console.log(`  ☁️ Uploaded to B2 (via proxy): ${uploaded.key}`);
             return res.json(uploaded);
         }
 
@@ -745,6 +746,7 @@ app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
             size: req.file.size
         });
     } catch (err) {
+        console.error('  ❌ Upload error:', err.message);
         return res.status(err.statusCode || 400).json({ error: err.message || 'Upload failed.' });
     }
 });

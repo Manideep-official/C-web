@@ -20,10 +20,10 @@ let API_URL =
       DEFAULT_URL
     : DEFAULT_URL;
 
-if (isLocalBrowser && API_URL.includes('ngrok-free.dev')) {
+if (API_URL.includes('ngrok-free.dev') && typeof window !== 'undefined') {
   localStorage.removeItem('CERTIVAULT_API_URL');
   localStorage.removeItem(API_URL_STORAGE_KEY);
-  API_URL = '';
+  API_URL = DEFAULT_URL;
 }
 
 export const getApiUrl = () => API_URL;
@@ -346,16 +346,20 @@ export const api = {
       (presignData.mode === 'b2-presigned' || presignData.mode === 'r2-presigned') &&
       presignData.uploadUrl
     ) {
-      await uploadViaPresignedPut(presignData.uploadUrl, file, contentType, onProgress);
-      const resolvedUrl =
-        presignData.publicUrl && presignData.publicUrl.startsWith('/')
-          ? `${API_URL}${presignData.publicUrl}`
-          : presignData.publicUrl;
-      return {
-        url: resolvedUrl,
-        id: presignData.id,
-        key: presignData.key,
-      };
+      try {
+        await uploadViaPresignedPut(presignData.uploadUrl, file, contentType, onProgress);
+        const resolvedUrl =
+          presignData.publicUrl && presignData.publicUrl.startsWith('/')
+            ? `${API_URL}${presignData.publicUrl}`
+            : presignData.publicUrl;
+        return {
+          url: resolvedUrl,
+          id: presignData.id,
+          key: presignData.key,
+        };
+      } catch (presignErr) {
+        console.warn('Direct B2 presigned upload failed, falling back to backend proxy:', presignErr);
+      }
     }
 
     return uploadViaBackendProxy(file, onProgress);

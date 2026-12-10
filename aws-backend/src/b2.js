@@ -8,7 +8,7 @@ const {
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
-const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 10) * 1024 * 1024;
+const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 25) * 1024 * 1024;
 const PRESIGN_GET_EXPIRES_SECONDS = Number(process.env.B2_GET_EXPIRES_SECONDS) || 7200;
 
 const ALLOWED_MIME_TYPES = new Map([
@@ -17,8 +17,12 @@ const ALLOWED_MIME_TYPES = new Map([
     ['image/png', '.png'],
     ['image/webp', '.webp'],
     ['image/gif', '.gif'],
+    ['image/heic', '.heic'],
+    ['image/heif', '.heif'],
     ['video/mp4', '.mp4'],
-    ['video/quicktime', '.mov']
+    ['video/quicktime', '.mov'],
+    ['video/webm', '.webm'],
+    ['video/3gpp', '.3gp']
 ]);
 
 function extractRegionFromEndpoint(endpoint) {
@@ -79,7 +83,7 @@ function validateUploadMeta(contentType, sizeBytes) {
     const normalizedType = (contentType || '').toLowerCase().split(';')[0].trim();
     const ext = ALLOWED_MIME_TYPES.get(normalizedType);
     if (!ext) {
-        const err = new Error('Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, MP4, MOV.');
+        const err = new Error('Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM.');
         err.statusCode = 400;
         throw err;
     }

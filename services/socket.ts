@@ -17,8 +17,8 @@ let WS_URL =
       DEFAULT_URL
     : DEFAULT_URL;
 
-if (isLocalBrowser && WS_URL.includes('ngrok-free.dev')) {
-  WS_URL = '';
+if (WS_URL.includes('ngrok-free.dev')) {
+  WS_URL = DEFAULT_URL;
 }
 
 let socket: Socket | null = null;

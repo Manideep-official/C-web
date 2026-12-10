@@ -3,7 +3,7 @@ import { User, Certificate, Attachment } from '../types';
 import { Upload, Award, LogOut, Search, Filter, Plus, X, Video, Settings, Calendar, Save, Edit2, Trash2, ChevronLeft, ChevronRight, Download, Loader2, CheckCircle2, AlertTriangle, WifiOff, Link as LinkIcon, Server, Users, Share2, Globe, FileSpreadsheet, RefreshCw, Trophy, Star, Zap } from 'lucide-react';
 import { format, isSameMonth, compareDesc } from 'date-fns';
 import { api, setApiUrl, getApiUrl } from '../services/api'; 
-import { saveFileLocal } from '../services/persistence';
+import { saveFileLocal, isRemoteUrl } from '../services/persistence';
 import { ACTIVITY_CATEGORIES } from '../constants';
 import { CachedMedia } from './CachedMedia';
 import * as XLSX from 'xlsx';
@@ -790,7 +790,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                         )}
                                         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors" />
                                         <div className="absolute top-3 left-3 flex gap-1">
-                                            {cert.attachments.every(a => a.url.startsWith('http')) ? (
+                                            {cert.attachments.every(a => isRemoteUrl(a.url)) ? (
                                                 <div className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide bg-blue-500 text-white flex items-center gap-1 shadow-sm">
                                                     <CheckCircle2 size={10} fill="white" className="text-blue-500" /> Synced
                                                 </div>
