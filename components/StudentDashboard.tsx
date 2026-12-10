@@ -506,7 +506,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   };
 
   // attemptUpload is now only called during form submission
-  const attemptUpload = async (file: File, tempId: string): Promise<{url: string, id: string} | null> => {
+  const attemptUpload = async (file: File, tempId: string): Promise<{url: string, id: string, key?: string} | null> => {
       try {
           if (!navigator.onLine) {
               return null; // Will be uploaded later by background sync
@@ -543,8 +543,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
           // This is a newly selected file — try to upload to server
           const result = await attemptUpload(file, att.id);
           if (result && result.url) {
-            // Server upload succeeded — use the server URL
-            return { ...rest, url: result.url };
+            return { ...rest, url: result.url, key: result.key };
           }
         }
         // Either no pending file (existing attachment) or upload failed
@@ -570,7 +569,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     }
 
     if (isEditing && currentCertId) {
-      const updatedCert: Certificate = { ...baseCert, id: currentCertId, studentId: user.id };
+      const existing = certificates.find(c => c.id === currentCertId);
+      const updatedCert: Certificate = {
+        ...baseCert,
+        id: currentCertId,
+        studentId: user.id,
+        verified: existing?.verified ?? false
+      };
       onEdit(updatedCert);
       setSelectedCertId(currentCertId); 
     } else {

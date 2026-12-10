@@ -5,50 +5,44 @@ import react from '@vitejs/plugin-react';
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, '.', '');
     const backendUrl = env.VITE_BACKEND_URL || 'http://localhost:3000';
+    const proxyPaths = [
+      '/auth',
+      '/bootstrap',
+      '/users',
+      '/certificates',
+      '/uploads',
+      '/upload',
+      '/admin',
+      '/verify',
+      '/health',
+    ];
+    const proxyConfig: Record<string, any> = {
+      '/api-proxy': {
+        target: backendUrl,
+        changeOrigin: true,
+        secure: false,
+        rewrite: (p: string) => p.replace(/^\/api-proxy/, ''),
+      },
+      '/socket.io': {
+        target: backendUrl,
+        changeOrigin: true,
+        secure: false,
+        ws: true,
+      },
+    };
+    for (const p of proxyPaths) {
+      proxyConfig[p] = {
+        target: backendUrl,
+        changeOrigin: true,
+        secure: false,
+      };
+    }
+
     return {
       server: {
         port: 5173,
         host: '0.0.0.0',
-        proxy: {
-          '/api-proxy': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-            rewrite: (path: string) => path.replace(/^\/api-proxy/, ''),
-          },
-          '/socket.io': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            ws: true,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          },
-          '/sync': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          },
-          '/upload': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          },
-          '/auth': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          },
-          '/admin': {
-            target: backendUrl,
-            changeOrigin: true,
-            secure: false,
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          },
-        },
+        proxy: proxyConfig,
       },
       plugins: [react()],
       define: {

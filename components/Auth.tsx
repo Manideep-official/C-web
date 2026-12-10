@@ -81,7 +81,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     }
                 } catch (err: any) {
                     // Offline fallback
-                    const existingAdmin = existingUsers.find(u => u.role === 'faculty' && u.email?.toLowerCase() === normalizedEmail);
+                    const existingAdmin = existingUsers.find(u => u.role === UserRole.FACULTY && u.email?.toLowerCase() === normalizedEmail);
                     if (existingAdmin && existingAdmin.aaparId === normalizedPwdAdmin) {
                         onLogin(existingAdmin);
                         return;
@@ -109,7 +109,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     }
                 } catch (err: any) {
                     // Offline fallback
-                    const existingStudent = existingUsers.find(u => u.rollNumber === normalizedRoll && u.role === 'student');
+                    const existingStudent = existingUsers.find(u => u.rollNumber === normalizedRoll && u.role === UserRole.STUDENT);
                     if (existingStudent && existingStudent.aaparId === normalizedPwd) {
                         onLogin(existingStudent);
                         return;
@@ -124,21 +124,13 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     return;
                 }
 
-                // Call loginSecure to check validity, it will return valid user info
-                // We don't send regForm data to backend login because the backend expects valid_students data.
-                // We'll let the backend login happen, then update local state with regForm data.
-                const res = await api.loginSecure('REGISTER', { rollNumber: normalizedRoll, password: normalizedPwd });
+                const res = await api.loginSecure('REGISTER', {
+                    rollNumber: normalizedRoll,
+                    password: normalizedPwd,
+                    profile: regForm
+                });
                 if (res && res.user) {
-                    const newStudent: User = {
-                        ...res.user,
-                        name: regForm.name || res.user.name,
-                        email: regForm.email || res.user.email,
-                        branch: regForm.branch || res.user.branch,
-                        year: regForm.year || res.user.year,
-                        mobile: regForm.mobile || res.user.mobile,
-                        aaparId: normalizedPwd
-                    };
-                    onLogin(newStudent);
+                    onLogin({ ...res.user, aaparId: normalizedPwd });
                 }
             }
         } catch (err: any) {

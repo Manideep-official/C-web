@@ -24,6 +24,7 @@ export interface Attachment {
   id: string;
   url: string;
   type: 'image' | 'video';
+  key?: string;
 }
 
 export interface Certificate {

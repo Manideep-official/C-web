@@ -1,0 +1,161 @@
+const crypto = require('crypto');
+const path = require('path');
+const { S3Client, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+
+const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 10) * 1024 * 1024;
+
+const ALLOWED_MIME_TYPES = new Map([
+    ['image/jpeg', '.jpg'],
+    ['image/jpg', '.jpg'],
+    ['image/png', '.png'],
+    ['image/webp', '.webp'],
+    ['image/gif', '.gif'],
+    ['video/mp4', '.mp4'],
+    ['video/quicktime', '.mov']
+]);
+
+function extractRegionFromEndpoint(endpoint) {
+    if (!endpoint) return '';
+    const match = endpoint.match(/s3\.([a-z0-9-]+)\.backblazeb2\.com/i);
+    return match ? match[1] : '';
+}
+
+function getB2Config() {
+    const keyId = process.env.B2_KEY_ID || '';
+    const applicationKey = process.env.B2_APPLICATION_KEY || '';
+    const bucket = process.env.B2_BUCKET_NAME || '';
+    const rawEndpoint = (process.env.B2_ENDPOINT || '').replace(/\/+$/, '');
+    const region = process.env.B2_REGION || extractRegionFromEndpoint(rawEndpoint) || 'us-west-004';
+    const endpoint = rawEndpoint || (region ? `https://s3.${region}.backblazeb2.com` : '');
+    const publicUrl = (process.env.B2_PUBLIC_URL || '').replace(/\/+$/, '');
+
+    return { keyId, applicationKey, bucket, region, endpoint, publicUrl };
+}
+
+function isB2Configured() {
+    const cfg = getB2Config();
+    return Boolean(
+        cfg.keyId &&
+        cfg.applicationKey &&
+        cfg.bucket &&
+        cfg.endpoint &&
+        cfg.publicUrl &&
+        !cfg.keyId.includes('your_')
+    );
+}
+
+let s3Client = null;
+let cachedConfigKey = '';
+
+function getB2Client() {
+    if (!isB2Configured()) return null;
+    const cfg = getB2Config();
+    const configKey = `${cfg.endpoint}|${cfg.region}|${cfg.keyId}|${cfg.applicationKey}`;
+
+    if (!s3Client || cachedConfigKey !== configKey) {
+        s3Client = new S3Client({
+            region: cfg.region,
+            endpoint: cfg.endpoint,
+            forcePathStyle: true,
+            requestChecksumCalculation: 'WHEN_REQUIRED',
+            responseChecksumValidation: 'WHEN_REQUIRED',
+            credentials: {
+                accessKeyId: cfg.keyId,
+                secretAccessKey: cfg.applicationKey
+            }
+        });
+        cachedConfigKey = configKey;
+    }
+    return { client: s3Client, config: cfg };
+}
+
+function validateUploadMeta(contentType, sizeBytes) {
+    const normalizedType = (contentType || '').toLowerCase().split(';')[0].trim();
+    const ext = ALLOWED_MIME_TYPES.get(normalizedType);
+    if (!ext) {
+        const err = new Error('Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, MP4, MOV.');
+        err.statusCode = 400;
+        throw err;
+    }
+    if (sizeBytes !== undefined && sizeBytes !== null) {
+        const numSize = Number(sizeBytes);
+        if (!Number.isFinite(numSize) || numSize <= 0 || numSize > MAX_UPLOAD_BYTES) {
+            const err = new Error(`File size must be between 1 byte and ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`);
+            err.statusCode = 400;
+            throw err;
+        }
+    }
+    return { normalizedType, ext };
+}
+
+function buildObjectKey(userId, ext, originalName) {
+    const safeUser = String(userId || 'anon').replace(/[^a-zA-Z0-9_-]/g, '');
+    const unique = `${Date.now()}-${crypto.randomUUID()}`;
+    const safeExt = ext || path.extname(originalName || '') || '.jpg';
+    return `certificates/${safeUser}/${unique}${safeExt}`;
+}
+
+async function createPresignedUpload({ userId, contentType, sizeBytes, originalName }) {
+    const b2 = getB2Client();
+    if (!b2) return null;
+
+    const { normalizedType, ext } = validateUploadMeta(contentType, sizeBytes);
+    const key = buildObjectKey(userId, ext, originalName);
+    const command = new PutObjectCommand({
+        Bucket: b2.config.bucket,
+        Key: key,
+        ContentType: normalizedType
+    });
+
+    const uploadUrl = await getSignedUrl(b2.client, command, { expiresIn: 300 });
+    return {
+        mode: 'b2-presigned',
+        uploadUrl,
+        publicUrl: `${b2.config.publicUrl}/${key}`,
+        key,
+        id: path.basename(key),
+        expiresIn: 300
+    };
+}
+
+async function uploadBufferToB2({ userId, buffer, contentType, originalName }) {
+    const b2 = getB2Client();
+    if (!b2) return null;
+
+    const { normalizedType, ext } = validateUploadMeta(contentType, buffer.length);
+    const key = buildObjectKey(userId, ext, originalName);
+    await b2.client.send(new PutObjectCommand({
+        Bucket: b2.config.bucket,
+        Key: key,
+        Body: buffer,
+        ContentType: normalizedType
+    }));
+
+    return {
+        url: `${b2.config.publicUrl}/${key}`,
+        key,
+        id: path.basename(key),
+        size: buffer.length
+    };
+}
+
+async function deleteB2Object(key) {
+    const b2 = getB2Client();
+    if (!b2 || !key) return;
+    await b2.client.send(new DeleteObjectCommand({
+        Bucket: b2.config.bucket,
+        Key: key
+    }));
+}
+
+module.exports = {
+    MAX_UPLOAD_BYTES,
+    extractRegionFromEndpoint,
+    getB2Config,
+    isB2Configured,
+    validateUploadMeta,
+    createPresignedUpload,
+    uploadBufferToB2,
+    deleteB2Object
+};

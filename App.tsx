@@ -1,24 +1,22 @@
-
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Auth from './components/Auth';
 import { StudentDashboard } from './components/StudentDashboard';
 import FacultyDashboard from './components/FacultyDashboard';
 import { User, UserRole, Certificate, AuthState, AppNotification, Attachment } from './types';
 import { loadState, saveState, getBlobLocal, isRemoteUrl, isLocalUrl, saveFileLocal } from './services/persistence';
-import { api } from './services/api';
-import { connectWebSocket, onSyncUpdate, onDeltaUpdate, onWSConnect, onWSDisconnect, isWSConnected, disconnectWebSocket } from './services/socket';
+import { api, getAuthToken, clearAuthToken } from './services/api';
+import {
+  connectWebSocket,
+  onSyncUpdate,
+  onDeltaUpdate,
+  onCertDeleted,
+  onWSConnect,
+  onWSDisconnect,
+  disconnectWebSocket
+} from './services/socket';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
-import { App as CapApp } from '@capacitor/app';
 
-/**
- * Merges synced server certificates with local certificates,
- * preserving the best URL for each attachment:
- * - Remote (http/https) URLs are always preferred
- * - If server has a remote URL, use it
- * - If local has a remote URL but server has local/blob, keep local's remote URL
- * - If both are local, keep local's URL (it has the IndexedDB reference)
- */
 const mergeCertificates = (localCerts: Certificate[], serverCerts: Certificate[]): Certificate[] => {
   const localMap = new Map<string, Certificate>();
   localCerts.forEach(c => localMap.set(c.id, c));
@@ -26,55 +24,43 @@ const mergeCertificates = (localCerts: Certificate[], serverCerts: Certificate[]
   const merged: Certificate[] = [];
   const processedIds = new Set<string>();
 
-  // Process all server certs, merging with local data
   serverCerts.forEach(serverCert => {
     processedIds.add(serverCert.id);
     const localCert = localMap.get(serverCert.id);
 
     if (!localCert) {
-      // New cert from server — use as-is
       merged.push(serverCert);
       return;
     }
 
-    // Merge attachments: prefer remote URLs over local ones
-    const mergedAttachments: Attachment[] = serverCert.attachments.map(serverAtt => {
-      const localAtt = localCert.attachments.find(la => la.id === serverAtt.id);
-
-      if (isRemoteUrl(serverAtt.url)) {
-        // Server has a good remote URL — always use it
-        return serverAtt;
-      }
-
-      if (localAtt && isRemoteUrl(localAtt.url)) {
-        // Local has a remote URL but server doesn't — keep local's remote URL
-        return { ...serverAtt, url: localAtt.url };
-      }
-
-      if (localAtt && (localAtt.url.startsWith('blob:') || localAtt.url.startsWith('idb://'))) {
-        // Both are local — keep local's reference (it has the IDB reference)
-        return { ...serverAtt, url: localAtt.url };
-      }
-
-      // Fallback: use whatever the server has
+    const mergedAttachments: Attachment[] = (serverCert.attachments || []).map(serverAtt => {
+      const localAtt = (localCert.attachments || []).find(la => la.id === serverAtt.id);
+      if (isRemoteUrl(serverAtt.url)) return serverAtt;
+      if (localAtt && isRemoteUrl(localAtt.url)) return { ...serverAtt, url: localAtt.url };
+      if (localAtt && isLocalUrl(localAtt.url)) return { ...serverAtt, url: localAtt.url };
       return serverAtt;
     });
 
-    // Use server's metadata (verified status, etc.) but merged attachment URLs
     merged.push({
       ...serverCert,
       attachments: mergedAttachments
     });
   });
 
-  // Add any local-only certs not on the server yet
+  // Keep local-only pending offline certs that haven't uploaded yet
   localCerts.forEach(localCert => {
-    if (!processedIds.has(localCert.id)) {
+    if (!processedIds.has(localCert.id) && !localCert.isDeleted && localCert.attachments?.some(a => isLocalUrl(a.url))) {
       merged.push(localCert);
     }
   });
 
   return merged;
+};
+
+const mergeUsers = (prevUsers: User[], incomingUsers: User[]): User[] => {
+  const userMap = new Map(prevUsers.map(u => [u.id, u]));
+  incomingUsers.forEach(u => userMap.set(u.id, u));
+  return Array.from(userMap.values());
 };
 
 const App: React.FC = () => {
@@ -83,15 +69,14 @@ const App: React.FC = () => {
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [isForceSyncing, setIsForceSyncing] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
-  
+
   const [authState, setAuthState] = useState<AuthState>({
     isAuthenticated: false,
-    user: null, 
+    user: null,
   });
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
-  // Refs to track latest state in async callbacks without causing re-renders
   const certsRef = useRef<Certificate[]>([]);
   const usersRef = useRef<User[]>([]);
   const authStateRef = useRef<AuthState>(authState);
@@ -99,22 +84,19 @@ const App: React.FC = () => {
   usersRef.current = users;
   authStateRef.current = authState;
 
-  // ============================================================
-  //  🔌 WebSocket — Real-Time Sync (replaces all HTTP polling)
-  // ============================================================
+  // 1. Authenticated WebSocket real-time sync
   useEffect(() => {
-    if (!isDataLoaded) return;
+    if (!isDataLoaded || !authState.isAuthenticated || !getAuthToken()) {
+      disconnectWebSocket();
+      setWsConnected(false);
+      return;
+    }
 
-    // Set up WebSocket callbacks BEFORE connecting
     onSyncUpdate((serverData) => {
       if (!serverData) return;
-
-      // Merge server data with local (preserving local blob URLs)
       if (serverData.certificates) {
-        const merged = mergeCertificates(certsRef.current, serverData.certificates);
-        setCertificates(merged);
+        setCertificates(prev => mergeCertificates(prev, serverData.certificates));
       }
-
       if (serverData.users) {
         setUsers(serverData.users);
       }
@@ -123,20 +105,17 @@ const App: React.FC = () => {
     onDeltaUpdate((deltaData) => {
       if (!deltaData) return;
 
-      // Merge delta certs
       if (deltaData.certificates && deltaData.certificates.length > 0) {
-        const merged = mergeCertificates(certsRef.current, deltaData.certificates);
-        
-        // Detect new certificates for notifications
         const newRemoteCerts = deltaData.certificates.filter((rc: Certificate) =>
           !certsRef.current.some(lc => lc.id === rc.id)
         );
-
         if (newRemoteCerts.length > 0) {
           const newNotifs: AppNotification[] = newRemoteCerts.map((cert: Certificate) => {
-            const student = deltaData.users?.find((u: User) => u.id === cert.studentId) || usersRef.current.find((u: User) => u.id === cert.studentId);
+            const student =
+              deltaData.users?.find((u: User) => u.id === cert.studentId) ||
+              usersRef.current.find((u: User) => u.id === cert.studentId);
             return {
-              id: `notif_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+              id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
               message: `${student?.name || 'A student'} uploaded: "${cert.title}"`,
               timestamp: new Date().toISOString(),
               read: false,
@@ -146,273 +125,289 @@ const App: React.FC = () => {
           setNotifications(prev => [...newNotifs, ...prev]);
         }
 
-        setCertificates(merged);
+        setCertificates(prev => mergeCertificates(prev, deltaData.certificates));
       }
 
-      // Merge delta users
       if (deltaData.users && deltaData.users.length > 0) {
-        setUsers(prev => {
-             const userMap = new Map(prev.map(u => [u.id, u]));
-             deltaData.users.forEach((u: User) => userMap.set(u.id, u));
-             return Array.from(userMap.values());
-        });
+        setUsers(prev => mergeUsers(prev, deltaData.users));
       }
     });
 
-    onWSConnect(() => {
-      setWsConnected(true);
-      console.log('✅ [App] WebSocket connected — real-time sync active');
+    onCertDeleted((deletedId) => {
+      setCertificates(prev => prev.filter(c => c.id !== deletedId));
     });
 
-    onWSDisconnect(() => {
-      setWsConnected(false);
-      console.log('📴 [App] WebSocket disconnected — working offline');
-    });
+    onWSConnect(() => setWsConnected(true));
+    onWSDisconnect(() => setWsConnected(false));
 
-    // Connect!
     connectWebSocket();
 
     return () => {
       disconnectWebSocket();
     };
-  }, [isDataLoaded]);
+  }, [isDataLoaded, authState.isAuthenticated]);
 
-  // --- Online/Offline Awareness: Instant re-sync when internet comes back ---
+  // 2. Online reconnect handler
   useEffect(() => {
-    const handleOnline = () => {
-      console.log('🌐 Internet reconnected — triggering sync...');
-      if (!isDataLoaded) return;
-      // WebSocket will auto-reconnect, but also do one HTTP sync for safety
-      const certsForSync = sanitizeCertsForSync(certsRef.current);
-      api.syncData(usersRef.current, certsForSync, authStateRef.current.user?.role).then(syncedData => {
-        if (syncedData) {
-          const merged = mergeCertificates(certsRef.current, syncedData.certificates);
-          setCertificates(merged);
-          setUsers(syncedData.users);
-          console.log('✅ Re-sync after reconnect complete');
-        }
-      }).catch(() => console.warn('Re-sync after reconnect failed, WebSocket will handle it'));
-    };
-    const handleOffline = () => {
-      console.log('📴 Internet disconnected — working offline');
+    const handleOnline = async () => {
+      if (!isDataLoaded || !authStateRef.current.isAuthenticated || !getAuthToken()) return;
+      const serverData = await api.fetchBootstrap();
+      if (serverData) {
+        setUsers(serverData.users);
+        setCertificates(prev => mergeCertificates(prev, serverData.certificates));
+      }
     };
     window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
+    return () => window.removeEventListener('online', handleOnline);
   }, [isDataLoaded]);
 
-  // 1. Load Data & Initial Sync on Mount
+  // 3. Initial local hydration & server bootstrap
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-        try {
-            StatusBar.setStyle({ style: Style.Light });
-            StatusBar.setOverlaysWebView({ overlay: true });
-        } catch(e) { console.warn('Capacitor plugin warn', e); }
+      try {
+        StatusBar.setStyle({ style: Style.Light });
+        StatusBar.setOverlaysWebView({ overlay: true });
+      } catch (e) {
+        console.warn('Capacitor plugin warn', e);
+      }
     }
 
     const initData = async () => {
-        const data = await loadState();
-        setUsers(data.users);
-        setCertificates(data.certificates);
-        setNotifications(data.notifications || []);
-        if (data.authState) {
-            setAuthState(data.authState);
+      const data = await loadState();
+      setUsers(data.users);
+      setCertificates(data.certificates);
+      setNotifications(data.notifications || []);
+
+      const hasToken = Boolean(getAuthToken());
+      if (data.authState?.isAuthenticated && hasToken) {
+        setAuthState(data.authState);
+      } else {
+        setAuthState({ isAuthenticated: false, user: null });
+      }
+
+      if (navigator.onLine && hasToken) {
+        const serverData = await api.fetchBootstrap();
+        if (serverData) {
+          setUsers(serverData.users);
+          setCertificates(mergeCertificates(data.certificates, serverData.certificates));
         }
-        
-        // One HTTP sync on startup (WebSocket takes over after this)
-        if (navigator.onLine) {
-            try {
-                const certsForSync = sanitizeCertsForSync(data.certificates);
-                const syncedData = await api.syncData(data.users, certsForSync, data.authState?.user?.role);
-                if (syncedData) {
-                    console.log("Initial Sync Complete");
-                    setUsers(syncedData.users);
-                    const merged = mergeCertificates(data.certificates, syncedData.certificates);
-                    setCertificates(merged);
-                }
-            } catch (e) {
-                console.log("Offline or Server Down, using local data");
-            }
-        }
-        
-        setIsDataLoaded(true);
+      }
+
+      setIsDataLoaded(true);
     };
     initData();
   }, []);
 
-  // 2. Save Data to local storage on every change
+  // 4. Persist state to IndexedDB
   useEffect(() => {
     if (isDataLoaded) {
-        saveState({ users, certificates, notifications, authState });
+      saveState({ users, certificates, notifications, authState });
     }
   }, [users, certificates, notifications, isDataLoaded, authState]);
 
-  // 3. Background File Upload Queue (unchanged — still needed for offline uploads)
+  // 5. Background upload queue for offline certificates & attachments -> Cloudflare R2 + PostgreSQL
   useEffect(() => {
-    if (!isDataLoaded || !navigator.onLine) return;
+    if (!isDataLoaded || !authState.isAuthenticated || !navigator.onLine || !getAuthToken()) return;
 
     const uploadPendingFiles = async () => {
-        let filesUploaded = 0;
-        let lastFileName = '';
+      let filesUploaded = 0;
+      let lastFileName = '';
+      const currentUserId = authStateRef.current.user?.id;
 
-        for (const cert of certsRef.current) {
-            let updated = false;
-            const newAttachments = await Promise.all(cert.attachments.map(async (att) => {
-                if (isLocalUrl(att.url)) {
-                    const idbId = att.url.startsWith('idb://') ? att.url.replace('idb://', '') : att.id;
-                    const blob = await getBlobLocal(idbId);
-                    
-                    if (blob) {
-                        try {
-                            const file = new File([blob], `upload_${att.id}`, { type: blob.type });
-                            const result = await api.uploadFile(file, () => {});
-                            if (result && isRemoteUrl(result.url)) {
-                                updated = true;
-                                filesUploaded++;
-                                lastFileName = cert.title;
-                                return { ...att, url: result.url };
-                            }
-                        } catch (e) {
-                            console.warn("Background upload failed for", att.id, e);
-                        }
-                    }
-                }
-                return att;
-            }));
+      for (const cert of certsRef.current) {
+        if (cert.isDeleted) continue;
+        if (authStateRef.current.user?.role !== UserRole.FACULTY && cert.studentId !== currentUserId) {
+          continue;
+        }
+        const hasPendingLocal = (cert.attachments || []).some(att => isLocalUrl(att.url));
+        if (!hasPendingLocal) continue;
 
-            if (updated) {
-                setCertificates(prev => prev.map(c => c.id === cert.id ? { ...c, attachments: newAttachments } : c));
+        let updated = false;
+        const newAttachments = await Promise.all(
+          cert.attachments.map(async (att) => {
+            if (!isLocalUrl(att.url)) return att;
+            const idbId = att.url.startsWith('idb://') ? att.url.replace('idb://', '') : att.id;
+            const blob = await getBlobLocal(idbId);
+            if (!blob) return att;
+
+            try {
+              const file = new File([blob], `upload_${att.id}`, { type: blob.type || 'image/jpeg' });
+              const result = await api.uploadFile(file, () => {});
+              if (result && isRemoteUrl(result.url)) {
+                updated = true;
+                filesUploaded++;
+                lastFileName = cert.title;
+                return { ...att, url: result.url, key: result.key };
+              }
+            } catch (e) {
+              console.warn('Background R2 upload failed for', att.id, e);
             }
-        }
+            return att;
+          })
+        );
 
-        if (filesUploaded > 0) {
-            const msg = filesUploaded === 1 
-                ? `Successfully uploaded: "${lastFileName}"` 
-                : `Successfully uploaded ${filesUploaded} pending certificates`;
-            
-            const newNotif: AppNotification = {
-                id: `sync_notif_${Date.now()}`,
-                message: msg,
-                timestamp: new Date().toISOString(),
-                read: false,
-                studentId: authState.user?.id || ''
-            };
-            setNotifications(prev => [newNotif, ...prev]);
+        if (updated) {
+          const updatedCert: Certificate = { ...cert, attachments: newAttachments };
+          setCertificates(prev => prev.map(c => (c.id === cert.id ? updatedCert : c)));
+
+          if (!newAttachments.some(a => isLocalUrl(a.url))) {
+            try {
+              const saved = await api.updateCertificate(cert.id, updatedCert);
+              setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
+            } catch (_) {
+              try {
+                const created = await api.createCertificate(updatedCert);
+                setCertificates(prev => prev.map(c => (c.id === created.id ? created : c)));
+              } catch (err) {
+                console.warn('Background DB persist failed for', cert.id, err);
+              }
+            }
+          }
         }
+      }
+
+      if (filesUploaded > 0) {
+        const msg =
+          filesUploaded === 1
+            ? `Successfully uploaded: "${lastFileName}"`
+            : `Successfully uploaded ${filesUploaded} pending certificates`;
+        setNotifications(prev => [
+          {
+            id: `sync_notif_${Date.now()}`,
+            message: msg,
+            timestamp: new Date().toISOString(),
+            read: false,
+            studentId: currentUserId || ''
+          },
+          ...prev
+        ]);
+      }
     };
 
-    // Run every 15 seconds if online
     const interval = setInterval(uploadPendingFiles, 15000);
-    const initialTimeout = setTimeout(uploadPendingFiles, 3000);
-
+    const initialTimeout = setTimeout(uploadPendingFiles, 2500);
     return () => {
       clearInterval(interval);
       clearTimeout(initialTimeout);
     };
   }, [isDataLoaded, authState.isAuthenticated]);
 
-  // ============================================================
-  //  NO MORE POLLING! WebSocket handles real-time updates.
-  //  The old setInterval/setTimeout polling logic has been
-  //  completely removed. This eliminates:
-  //  - Thousands of unnecessary HTTP requests
-  //  - Ngrok rate limiting (429 errors)
-  //  - Server overload from 1000+ simultaneous pollers
-  // ============================================================
-
   const handleLogin = async (user: User) => {
-    if (!users.find(u => u.id === user.id)) {
-        setUsers(prev => [...prev, user]);
-    }
-    
+    setUsers(prev => mergeUsers(prev, [user]));
     setAuthState({
       isAuthenticated: true,
-      user: user,
+      user
     });
 
-    // Full sync immediately after login
-    if (navigator.onLine) {
-      try {
-        console.log('🔄 Post-login full sync starting...');
-        const certsForSync = sanitizeCertsForSync(certsRef.current);
-        const syncedData = await api.syncData(usersRef.current, certsForSync, user.role);
-        if (syncedData) {
-          setUsers(syncedData.users);
-          const merged = mergeCertificates(certsRef.current, syncedData.certificates);
-          setCertificates(merged);
-          console.log(`✅ Post-login sync complete: ${syncedData.users.length} users, ${syncedData.certificates.length} certs loaded.`);
-        }
-      } catch (e) {
-        console.warn('Post-login sync failed, WebSocket will handle it');
+    if (navigator.onLine && getAuthToken()) {
+      const serverData = await api.fetchBootstrap();
+      if (serverData) {
+        setUsers(serverData.users);
+        setCertificates(prev => mergeCertificates(prev, serverData.certificates));
       }
+      connectWebSocket();
     }
   };
 
   const handleLogout = () => {
+    clearAuthToken();
+    disconnectWebSocket();
     setAuthState({
       isAuthenticated: false,
-      user: null,
+      user: null
     });
   };
 
-  const handleUploadCertificate = (newCert: Certificate) => {
-    setCertificates((prev) => [newCert, ...prev]);
+  const handleUploadCertificate = async (newCert: Certificate) => {
+    setCertificates(prev => [newCert, ...prev]);
     const student = users.find(u => u.id === newCert.studentId);
-    const newNotification: AppNotification = {
-      id: Date.now().toString(),
-      message: `${student ? student.name : 'You'} uploaded: "${newCert.title}"`,
-      timestamp: new Date().toISOString(),
-      read: false,
-      studentId: newCert.studentId
-    };
-    setNotifications(prev => [newNotification, ...prev]);
-  };
+    setNotifications(prev => [
+      {
+        id: Date.now().toString(),
+        message: `${student ? student.name : 'You'} uploaded: "${newCert.title}"`,
+        timestamp: new Date().toISOString(),
+        read: false,
+        studentId: newCert.studentId
+      },
+      ...prev
+    ]);
 
-  const handleEditCertificate = (updatedCert: Certificate) => {
-    const newCerts = certificates.map(c => c.id === updatedCert.id ? updatedCert : c);
-    setCertificates(newCerts);
-    saveState({ users, certificates: newCerts, notifications, authState });
-
-    // Sync edit to server
-    if (navigator.onLine) {
-      api.syncData(users, sanitizeCertsForSync([updatedCert]), authState.user?.role).then(syncedData => {
-        if (syncedData) {
-          setCertificates(mergeCertificates(newCerts, syncedData.certificates));
-        }
-      });
+    const hasPendingLocal = newCert.attachments.some(a => isLocalUrl(a.url));
+    if (navigator.onLine && getAuthToken() && !hasPendingLocal) {
+      try {
+        const saved = await api.createCertificate(newCert);
+        setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
+      } catch (e: any) {
+        alert(e?.message || 'Failed to save certificate to server.');
+      }
     }
   };
 
-  const handleDeleteCertificate = (certId: string) => {
-    const newCerts = certificates.map(c => c.id === certId ? { ...c, isDeleted: true } : c);
-    setCertificates(newCerts);
-    saveState({ users, certificates: newCerts, notifications, authState });
+  const handleEditCertificate = async (updatedCert: Certificate) => {
+    const previous = certsRef.current.find(c => c.id === updatedCert.id);
+    setCertificates(prev => prev.map(c => (c.id === updatedCert.id ? updatedCert : c)));
 
-    // Sync deletion to server
-    if (navigator.onLine) {
-        const deletedCert = newCerts.find(c => c.id === certId);
-        if (deletedCert) {
-            api.syncData(users, sanitizeCertsForSync([deletedCert]), authState.user?.role).then(syncedData => {
-                if (syncedData) {
-                    setCertificates(mergeCertificates(newCerts, syncedData.certificates));
-                }
-            });
-        }
+    if (!navigator.onLine || !getAuthToken()) return;
+
+    try {
+      const isFaculty = authStateRef.current.user?.role === UserRole.FACULTY;
+      if (isFaculty && previous && previous.verified !== updatedCert.verified) {
+        const saved = await api.verifyCertificate(updatedCert.id, updatedCert.verified);
+        setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
+        return;
+      }
+
+      if (!updatedCert.attachments.some(a => isLocalUrl(a.url))) {
+        const saved = await api.updateCertificate(updatedCert.id, updatedCert);
+        setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
+      }
+    } catch (e: any) {
+      console.error('Failed to update certificate:', e);
+      alert(e?.message || 'Failed to update certificate on server.');
     }
   };
 
-  const handleUpdateProfile = (updatedData: Partial<User>) => {
+  const handleDeleteCertificate = async (certId: string) => {
+    setCertificates(prev => prev.filter(c => c.id !== certId));
+
+    if (navigator.onLine && getAuthToken()) {
+      try {
+        await api.deleteCertificate(certId);
+      } catch (e: any) {
+        console.error('Failed to delete certificate:', e);
+        alert(e?.message || 'Failed to delete certificate on server.');
+      }
+    }
+  };
+
+  const handleUpdateProfile = async (updatedData: Partial<User>) => {
     if (!authState.user) return;
-    const updatedUser = { ...authState.user, ...updatedData };
-    setAuthState(prev => ({ ...prev, user: updatedUser }));
-    setUsers(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
+    const optimisticUser = { ...authState.user, ...updatedData };
+    setAuthState(prev => ({ ...prev, user: optimisticUser }));
+    setUsers(prev => prev.map(u => (u.id === optimisticUser.id ? optimisticUser : u)));
+
+    if (navigator.onLine && getAuthToken()) {
+      try {
+        const saved = await api.updateMyProfile(updatedData);
+        setAuthState(prev => ({ ...prev, user: { ...saved, aaparId: optimisticUser.aaparId } }));
+        setUsers(prev => prev.map(u => (u.id === saved.id ? saved : u)));
+      } catch (e: any) {
+        console.error('Failed to update profile:', e);
+      }
+    }
   };
 
-  const handleAdminUpdateUser = (userId: string, updatedData: Partial<User>) => {
-    setUsers(prev => prev.map(u => u.id === userId ? { ...u, ...updatedData } : u));
+  const handleAdminUpdateUser = async (userId: string, updatedData: Partial<User>) => {
+    setUsers(prev => prev.map(u => (u.id === userId ? { ...u, ...updatedData } : u)));
+    if (navigator.onLine && getAuthToken()) {
+      try {
+        const saved = await api.adminUpdateUser(userId, updatedData);
+        setUsers(prev => prev.map(u => (u.id === saved.id ? saved : u)));
+      } catch (e: any) {
+        console.error('Failed to update user:', e);
+        alert(e?.message || 'Failed to update student profile.');
+      }
+    }
   };
 
   const handleMarkNotificationsRead = () => {
@@ -422,84 +417,70 @@ const App: React.FC = () => {
   const handleForceSync = async (targetStudentId?: string) => {
     setIsForceSyncing(true);
     try {
-      const serverData = await api.syncData(users, certificates, authState.user?.role);
-      if (serverData && serverData.users) {
-         setUsers(serverData.users);
+      const serverData = await api.fetchBootstrap();
+      if (!serverData) {
+        throw new Error('Server unreachable or session expired.');
       }
-      if (serverData && serverData.certificates) {
-         setCertificates(prevLocal => mergeCertificates(prevLocal, serverData.certificates));
-         
-         // Trigger CachedMedia to retry loading any broken images
-         window.dispatchEvent(new Event('force_sync_media'));
-         
-         // Aggressive pre-caching for offline access
-         const cacheTargetId = targetStudentId || authState.user?.id;
-         if (cacheTargetId) {
-             const targetCerts = serverData.certificates.filter((c: Certificate) => c.studentId === cacheTargetId);
-             for (const cert of targetCerts) {
-                 if (!cert.attachments) continue;
-                 for (const att of cert.attachments) {
-                     if (isRemoteUrl(att.url)) {
-                         try {
-                             const res = await fetch(att.url, {
-                                 headers: {
-                                     'ngrok-skip-browser-warning': 'true'
-                                 }
-                             });
-                             if (res.ok) {
-                                 const blob = await res.blob();
-                                 await saveFileLocal(blob, att.id);
-                             }
-                         } catch (err) {
-                             console.warn("Failed to pre-cache attachment", att.id, err);
-                         }
-                     }
-                 }
-             }
-         }
+
+      setUsers(serverData.users);
+      setCertificates(prevLocal => mergeCertificates(prevLocal, serverData.certificates));
+      window.dispatchEvent(new Event('force_sync_media'));
+
+      const cacheTargetId = targetStudentId || authState.user?.id;
+      if (cacheTargetId) {
+        const targetCerts = serverData.certificates.filter((c: Certificate) => c.studentId === cacheTargetId);
+        for (const cert of targetCerts) {
+          for (const att of cert.attachments || []) {
+            if (isRemoteUrl(att.url)) {
+              try {
+                const res = await fetch(att.url);
+                if (res.ok) {
+                  const blob = await res.blob();
+                  await saveFileLocal(blob, att.id);
+                }
+              } catch (_) {}
+            }
+          }
+        }
       }
     } catch (e) {
-      console.error("Force sync failed:", e);
-      alert("Failed to reach server. Please check your connection or try again later.");
+      console.error('Force sync failed:', e);
+      alert('Failed to reach server. Please check your connection or login again.');
     } finally {
       setIsForceSyncing(false);
     }
   };
 
-  const handleBulkImport = (newUsers: User[], newCerts: Certificate[]) => {
-    // 1. Update/Merge Users
-    setUsers(prevUsers => {
-        const userMap = new Map<string, User>();
-        prevUsers.forEach(u => userMap.set(u.rollNumber, u));
-        
-        newUsers.forEach(u => {
-             const existingUser = userMap.get(u.rollNumber);
-             if (existingUser) {
-                 userMap.set(u.rollNumber, { ...existingUser, ...u, id: existingUser.id });
-             } else {
-                 userMap.set(u.rollNumber, u);
-             }
-        });
-        return Array.from(userMap.values());
-    });
-    
-    // 2. Add Certificates
-    setCertificates(prev => [...prev, ...newCerts]);
-    
-    // 3. Generate Notifications
-    const bulkNotifs: AppNotification[] = newCerts.map(cert => {
-        const student = newUsers.find(u => u.id === cert.studentId) || users.find(u => u.id === cert.studentId);
-        return {
-            id: `notif_${Date.now()}_${Math.random().toString(36).substr(2,5)}`,
-            message: `Bulk Import: ${student?.name} - ${cert.title}`,
-            timestamp: new Date().toISOString(),
-            read: false,
-            studentId: cert.studentId
-        };
-    });
-    setNotifications(prev => [...bulkNotifs, ...prev]);
+  const handleBulkImport = async (newUsers: User[], newCerts: Certificate[]) => {
+    try {
+      let savedUsers = newUsers;
+      let savedCerts = newCerts;
 
-    alert(`Bulk Import Successful!\n\nProcessed ${newUsers.length} Students\nAdded ${newCerts.length} Certificates`);
+      if (navigator.onLine && getAuthToken()) {
+        const res = await api.bulkImport(newUsers, newCerts);
+        savedUsers = res.users;
+        savedCerts = res.certificates;
+      }
+
+      setUsers(prev => mergeUsers(prev, savedUsers));
+      setCertificates(prev => mergeCertificates(prev, savedCerts));
+
+      const bulkNotifs: AppNotification[] = savedCerts.map(cert => {
+        const student = savedUsers.find(u => u.id === cert.studentId) || users.find(u => u.id === cert.studentId);
+        return {
+          id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          message: `Bulk Import: ${student?.name || 'Student'} - ${cert.title}`,
+          timestamp: new Date().toISOString(),
+          read: false,
+          studentId: cert.studentId
+        };
+      });
+      setNotifications(prev => [...bulkNotifs, ...prev]);
+
+      alert(`Bulk Import Successful!\n\nProcessed ${savedUsers.length} Students\nAdded ${savedCerts.length} Certificates`);
+    } catch (e: any) {
+      alert(e?.message || 'Bulk import failed.');
+    }
   };
 
   if (!isDataLoaded) return <div className="h-screen flex items-center justify-center">Loading...</div>;
@@ -511,10 +492,10 @@ const App: React.FC = () => {
   return (
     <div className="font-sans">
       {authState.user.role === UserRole.STUDENT ? (
-        <StudentDashboard 
-          user={authState.user} 
+        <StudentDashboard
+          user={authState.user}
           allUsers={users}
-          certificates={certificates} 
+          certificates={certificates}
           onUpload={handleUploadCertificate}
           onEdit={handleEditCertificate}
           onDelete={handleDeleteCertificate}
@@ -524,9 +505,9 @@ const App: React.FC = () => {
           isSyncing={isForceSyncing}
         />
       ) : (
-        <FacultyDashboard 
-          user={authState.user} 
-          users={users} 
+        <FacultyDashboard
+          user={authState.user}
+          users={users}
           onUpdateUser={handleAdminUpdateUser}
           certificates={certificates}
           onUpdateCertificate={handleEditCertificate}
@@ -541,22 +522,5 @@ const App: React.FC = () => {
     </div>
   );
 };
-
-/**
- * Sanitize certificates before sending to the server:
- * - Convert blob: URLs to idb:// (they're meaningless to the server)
- * - Keep remote URLs as-is
- */
-function sanitizeCertsForSync(certificates: Certificate[]): Certificate[] {
-  return certificates.map(cert => ({
-    ...cert,
-    attachments: cert.attachments.map(att => {
-      if (att.url.startsWith('blob:')) {
-        return { ...att, url: `idb://${att.id}` };
-      }
-      return att;
-    })
-  }));
-}
 
 export default App;

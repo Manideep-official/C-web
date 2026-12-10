@@ -1,90 +1,83 @@
-# C-web — AWS Backend Deployment
+# C-web — AWS Backend Deployment (MySQL 8 + Backblaze B2 + JWT)
 
-This directory contains the AWS-ready Express + Socket.IO backend (without `ngrok.exe` or Windows-specific scripts).
+Production Express + Socket.IO backend backed by **MySQL 8** (Docker Compose on EC2) and **Backblaze B2** presigned uploads with strict per-user JWT authentication and role-based access control.
 
-## Contents
+## Architecture & Security
 
-- `server.js` — Express + Socket.IO server with `GET /health`, environment-driven `PUBLIC_URL` / `CORS_ORIGIN` / `PORT`, and graceful `SIGINT`/`SIGTERM` shutdown.
-- `package.json` — Production dependencies.
-- `Dockerfile` & `.dockerignore` — Container image (`node:20-alpine`) with built-in `/health` check.
-- `docker-compose.yml` — Runs the container with persistent `./data` and `./uploads` volumes.
-- `nginx.conf` — Reverse proxy template with WebSocket (`Upgrade`) support and 15 MB upload limit.
-- `.env.example` — Environment variable template.
-- `deploy-ec2.sh` — Quick start script for EC2.
+- **Authentication (`POST /auth/login`)**: Verifies student (`rollNumber` + `aaparId`) and admin (`email` + `password`) credentials against hashed `valid_accounts` in MySQL (`scrypt` + `timingSafeEqual`) and issues a signed JWT (`Authorization: Bearer <token>`).
+- **Per-User Ownership & RBAC**:
+  - Students can only create, edit, and delete **their own** certificates and edit their own profile (`PATCH /users/me`). They cannot set `verified = true` or modify other students' records.
+  - Faculty/Admin (`role === 'FACULTY'`) can view full student profiles, verify certificates (`PATCH /certificates/:id/verify`), update student academic records, and run Excel bulk imports (`POST /admin/bulk-import`).
+  - Authenticated Socket.IO connections receive scoped updates without leaking student PII (`email`, `mobile`, `bio`) to peer students.
+  - `GET /verify/:id` remains public for certificate QR/link verification.
+- **Backblaze B2 Presigned Uploads (`POST /uploads/presign`)**: Backend validates JWT, MIME type, and file size, then returns a short-lived (5-minute) presigned S3-compatible Backblaze B2 `PUT` URL scoped to `certificates/<userId>/...`. B2 keys stay private on EC2. Falls back to `/upload` local disk if B2 variables are blank.
 
-## Option 1: Deploy on AWS EC2 (Recommended)
+---
 
-Because this backend stores state in `data/db.json`, saves uploaded files in `uploads/`, and maintains persistent Socket.IO WebSocket connections, an EC2 instance with Docker Compose is the simplest and most reliable setup.
+## 1. Configure Backblaze B2
 
-### 1. Launch an EC2 Instance
-- **AMI**: Ubuntu 24.04 LTS (or Amazon Linux 2023)
-- **Security Group Inbound Rules**:
-  - `22` (SSH) from your IP
-  - `80` (HTTP) and `443` (HTTPS) from `0.0.0.0/0` (if using Nginx)
-  - Or `3000` (Custom TCP) from `0.0.0.0/0` if testing directly without Nginx
+1. In Backblaze Dashboard → **Buckets → Create a Bucket**:
+   - Name: e.g. `c-web-certificates`
+   - Files in Bucket are: **Public** (so certificate images/videos load cleanly in the web app, APK, and `/verify/:id` page).
+   - Note the **Endpoint** shown on the bucket (e.g. `s3.us-west-004.backblazeb2.com`) and friendly public base URL (`https://f004.backblazeb2.com/file/c-web-certificates` — check any uploaded file's Friendly URL in B2 to confirm `f004` vs `f005`/`f002`).
+2. Under **Bucket Settings → CORS Rules**, allow S3-API presigned `PUT` uploads from browsers and mobile APKs:
+   - Use Backblaze's custom CORS JSON (or **Share everything in this bucket with every origin** for `s3_put`, `s3_get`, `s3_head`):
+     ```json
+     [
+       {
+         "corsRuleName": "cweb-presigned-uploads",
+         "allowedOrigins": ["*"],
+         "allowedOperations": ["s3_put", "s3_get", "s3_head"],
+         "allowedHeaders": ["content-type", "x-amz-*"],
+         "exposeHeaders": ["ETag"],
+         "maxAgeSeconds": 3600
+       }
+     ]
+     ```
+3. Under **Application Keys → Add a New Application Key**:
+   - Allow access to your bucket with **Read and Write** permissions.
+   - Put `keyID` → `B2_KEY_ID` and `applicationKey` → `B2_APPLICATION_KEY` in `aws-backend/.env`.
 
-### 2. Install Docker & Docker Compose on EC2 (Ubuntu)
+---
+
+## 2. Deploy on AWS EC2 (`13.55.52.62`)
+
+1. Pull the latest repo and ensure `valid_students.json` is in `aws-backend/data/`:
+   ```bash
+   cd ~/C-web && git pull
+   mkdir -p ~/C-web/aws-backend/data
+   # From your Mac if not already copied:
+   # scp -i ksp-aws.pem /Users/manideep/Projects/C-web/backend/data/valid_students.json ubuntu@13.55.52.62:~/C-web/aws-backend/data/
+   ```
+
+2. Configure environment variables:
+   ```bash
+   cd ~/C-web/aws-backend
+   cp -n .env.example .env
+   nano .env   # set JWT_SECRET, MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD, and B2_* variables
+   ```
+
+3. Start MySQL 8 + Backend:
+   ```bash
+   chmod +x deploy-ec2.sh
+   ./deploy-ec2.sh
+   ```
+   On startup, the backend automatically initializes the MySQL InnoDB schema (`valid_accounts`, `users`, `certificates`, `attachments`) and seeds `valid_students.json` (plus any legacy `db.json`).
+
+4. Verify health:
+   ```bash
+   curl https://c-web.duckdns.org/health
+   ```
+   Expected response includes `"status":"ok","db":"mysql","storage":"backblaze-b2"`.
+
+---
+
+## 3. EC2 1 GB RAM Note (`t2.micro` / `t3.micro`)
+MySQL 8 + Node in Docker on 1 GB RAM should have a 2 GB swap file enabled once on EC2:
 ```bash
-sudo apt-get update
-sudo apt-get install -y docker.io docker-compose-v2 nginx
-sudo usermod -aG docker "$USER"
-newgrp docker
-```
-
-### 3. Clone and Configure
-```bash
-git clone https://github.com/Manideep-official/C-web.git
-cd C-web/aws-backend
-cp .env.example .env
-nano .env
-```
-
-Set `PUBLIC_URL` to your EC2 public URL or domain (no trailing slash), for example:
-```env
-PORT=3000
-PUBLIC_URL=https://api.yourdomain.com
-CORS_ORIGIN=https://your-frontend-domain.com
-```
-
-### 4. Start the Backend
-```bash
-chmod +x deploy-ec2.sh
-./deploy-ec2.sh
-```
-
-Verify it is healthy:
-```bash
-curl http://127.0.0.1:3000/health
-```
-
-### 5. Configure Nginx + HTTPS (Optional, Recommended for Production)
-```bash
-sudo cp nginx.conf /etc/nginx/sites-available/students-era
-# Edit server_name in /etc/nginx/sites-available/students-era
-sudo ln -s /etc/nginx/sites-available/students-era /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-```
-For HTTPS with Let's Encrypt:
-```bash
-sudo apt-get install -y certbot python3-certbot-nginx
-sudo certbot --nginx -d your-api-domain.com
-```
-
-## Option 2: AWS ECS Fargate / App Runner
-
-You can build and push `Dockerfile` to Amazon ECR:
-```bash
-docker build -t students-era-backend ./aws-backend
-```
-Configure:
-- **Port**: `3000`
-- **Health Check Path**: `/health`
-- **Environment Variables**: `PORT=3000`, `PUBLIC_URL`, `CORS_ORIGIN`
-- **Persistent Storage**: Mount Amazon EFS to `/app/data` and `/app/uploads` (single task/instance recommended so `db.json` and Socket.IO state stay consistent).
-
-## Connect the Frontend
-
-In the root project's `.env.local` (or hosting environment variables), point `VITE_BACKEND_URL` to your AWS backend URL:
-```env
-VITE_BACKEND_URL=https://api.yourdomain.com
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 ```

@@ -10,12 +10,23 @@ fi
 
 if [ ! -f .env ]; then
   cp .env.example .env
-  echo "Created .env from .env.example. Edit .env with your PUBLIC_URL and CORS_ORIGIN."
+  if command -v openssl >/dev/null 2>&1; then
+    RAND_JWT=$(openssl rand -hex 32)
+    RAND_MYSQL=$(openssl rand -hex 16)
+    RAND_ROOT=$(openssl rand -hex 16)
+    sed -i.bak "s/replace_with_a_long_random_secret_at_least_32_chars/${RAND_JWT}/" .env
+    sed -i.bak "s/replace_with_strong_mysql_password/${RAND_MYSQL}/" .env
+    sed -i.bak "s/replace_with_strong_mysql_root_password/${RAND_ROOT}/" .env
+    rm -f .env.bak
+    echo "Created .env with auto-generated JWT_SECRET and MySQL passwords."
+  else
+    echo "Created .env from .env.example. Please update JWT_SECRET and MySQL passwords before production use."
+  fi
 fi
 
-mkdir -p data uploads
+mkdir -p data uploads mysql-data
 
 docker compose up -d --build
-echo "Backend deployed. Checking health..."
-sleep 3
-curl -fsS http://127.0.0.1:${PORT:-3000}/health && echo ""
+echo "Backend & MySQL deployed. Waiting for health check..."
+sleep 6
+curl -fsS "http://127.0.0.1:${PORT:-3000}/health" && echo ""

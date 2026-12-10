@@ -14,6 +14,8 @@ dist-ssr
 backend/
 data/
 uploads/
+pgdata/
+mysql-data/
 .env
 .env.*
 !.env.example

@@ -305,15 +305,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   };
 
   const handleBackup = async () => {
-      const confirm = window.confirm("This will synchronize all data with the central Docker server. If the server was wiped, this action will RESTORE server data from your local device.");
-      if (confirm) {
-          try {
-             // We trigger a sync which effectively pushes local data to server
-             await api.syncData(users, certificates);
-             alert("Backup / Restore Sync Complete!");
-          } catch(e) {
-             alert("Sync Failed. Is Docker running?");
-          }
+      if (onForceSync) {
+          await onForceSync();
+          alert("Synced latest records from MySQL server!");
       }
   }
 

@@ -1,223 +1,359 @@
 import { User, Certificate } from '../types';
 import { Capacitor } from '@capacitor/core';
 
-// ============================================================
-//  Smart API URL:
-//  - APK (Capacitor native) & Web browser → ngrok tunnel
-// ============================================================
 const CONFIGURED_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
 
-// If running in local browser development, use the Vite proxy (empty string) to bypass Ngrok CORS issues.
-const isLocalBrowser = typeof window !== 'undefined' && window.location.hostname === 'localhost' && !Capacitor.isNativePlatform();
+const isLocalBrowser =
+  typeof window !== 'undefined' &&
+  window.location.hostname === 'localhost' &&
+  !Capacitor.isNativePlatform();
+
 const DEFAULT_URL = isLocalBrowser ? '' : CONFIGURED_BACKEND_URL;
 
-let API_URL = typeof window !== 'undefined' 
-    ? (localStorage.getItem('CERTIVAULT_API_URL') || DEFAULT_URL) 
+const TOKEN_STORAGE_KEY = 'CWEB_AUTH_TOKEN';
+const API_URL_STORAGE_KEY = 'CWEB_API_URL';
+
+let API_URL =
+  typeof window !== 'undefined'
+    ? localStorage.getItem(API_URL_STORAGE_KEY) ||
+      localStorage.getItem('CERTIVAULT_API_URL') ||
+      DEFAULT_URL
     : DEFAULT_URL;
 
-// Auto-fix local environments that cached the ngrok URL
 if (isLocalBrowser && API_URL.includes('ngrok-free.dev')) {
-    localStorage.removeItem('CERTIVAULT_API_URL');
-    API_URL = '';
+  localStorage.removeItem('CERTIVAULT_API_URL');
+  localStorage.removeItem(API_URL_STORAGE_KEY);
+  API_URL = '';
 }
-
-export const setApiUrl = (url: string) => {
-    const cleanUrl = url.replace(/\/$/, "");
-    API_URL = cleanUrl;
-    localStorage.setItem('CERTIVAULT_API_URL', cleanUrl);
-    window.location.reload(); 
-};
 
 export const getApiUrl = () => API_URL;
 
-// ============================================================
-//  Fetch with Timeout — prevents requests from hanging forever
-// ============================================================
-async function fetchWithTimeout(
-    url: string, 
-    options: RequestInit = {}, 
-    timeoutMs = 15000
-): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        const res = await fetch(url, { ...options, signal: controller.signal });
-        return res;
-    } finally {
-        clearTimeout(timer);
-    }
-}
-
-// ============================================================
-//  Retry with Exponential Backoff — for unreliable connections
-// ============================================================
-async function fetchWithRetry(
-    url: string, 
-    options: RequestInit = {}, 
-    retries = 2,
-    timeoutMs = 15000
-): Promise<Response> {
-    for (let attempt = 0; attempt <= retries; attempt++) {
-        try {
-            return await fetchWithTimeout(url, options, timeoutMs);
-        } catch (e: any) {
-            if (attempt === retries) throw e;
-            // Exponential backoff: 500ms, 1500ms
-            const delay = 500 * Math.pow(2, attempt);
-            await new Promise(r => setTimeout(r, delay));
-        }
-    }
-    throw new Error('All retries exhausted');
-}
-
-// Standard headers for all requests (including ngrok bypass)
-const HEADERS = {
-    'Content-Type': 'application/json',
-    'ngrok-skip-browser-warning': 'true'
+export const setApiUrl = (url: string) => {
+  const cleanUrl = url.replace(/\/$/, '');
+  API_URL = cleanUrl;
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(API_URL_STORAGE_KEY, cleanUrl);
+    window.location.reload();
+  }
 };
 
-export const api = {
-  // --- AUTHENTICATION ---
-  
-  async loginSecure(mode: 'ADMIN'|'LOGIN'|'REGISTER', data: {rollNumber?: string, password?: string, email?: string}) {
-      const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
-          method: 'POST',
-          headers: HEADERS,
-          body: JSON.stringify({ mode, ...data })
-      });
-      if (!res.ok) {
-          let msg = "Backend authentication failed.";
-          try {
-              const err = await res.json();
-              if (err.error) msg = err.error;
-          } catch (e) {}
-          throw new Error(msg);
-      }
-      return res.json();
-  },
+export const getAuthToken = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+};
 
-  async requestOtp(email: string, rollNumber: string) {
-    const res = await fetchWithTimeout(`${API_URL}/auth/otp`, {
-      method: 'POST',
-      headers: HEADERS,
-      body: JSON.stringify({ email, rollNumber })
-    });
-    if (!res.ok) throw new Error(await res.text());
-    return res.json();
-  },
+export const setAuthToken = (token: string) => {
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  }
+};
 
-  async verifyOtp(email: string, otp: string) {
-    const res = await fetchWithTimeout(`${API_URL}/auth/verify`, {
-      method: 'POST',
-      headers: HEADERS,
-      body: JSON.stringify({ email, otp })
-    });
-    if (!res.ok) throw new Error(await res.text());
-    return res.json(); // Returns { user, token }
-  },
+export const clearAuthToken = () => {
+  if (typeof window !== 'undefined') {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+};
 
-  async syncData(localUsers: User[], localCerts: Certificate[], requesterRole?: string) {
+function authHeaders(includeJson = true): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 15000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWithRetry(
+  url: string,
+  options: RequestInit = {},
+  retries = 2,
+  timeoutMs = 15000
+): Promise<Response> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const res = await fetchWithRetry(`${API_URL}/sync`, {
-        method: 'POST',
-        headers: HEADERS,
-        body: JSON.stringify({ users: localUsers, certificates: localCerts, requesterRole })
-      }, 2, 20000); // 2 retries, 20 second timeout for large payloads
-      if (!res.ok) throw new Error("Sync failed");
-      const data = await res.json();
-      
-      // --- CLIENT-SIDE URL NORMALIZATION (safety net) ---
-      // Ensures all attachment URLs are absolute and displayable on this device
-      if (data && data.certificates) {
-        data.certificates.forEach((cert: any) => {
-          if (!cert.attachments) return;
-          // Convert any remaining relative /uploads/ paths to absolute
-          cert.attachments = cert.attachments.map((att: any) => {
-            if (att.url && att.url.startsWith('/uploads/')) {
-              return { ...att, url: `${API_URL}${att.url}` };
-            }
-            return att;
-          });
-          // Remove any broken/empty/local-only URLs that can't display on this device
-          cert.attachments = cert.attachments.filter((att: any) => 
-            att.url && 
-            att.url.length > 0 && 
-            !att.url.startsWith('idb://') && 
-            !att.url.startsWith('blob:')
-          );
-        });
-      }
-      
-      return data;
+      return await fetchWithTimeout(url, options, timeoutMs);
     } catch (e) {
-      console.warn("Server unreachable, working offline.");
+      if (attempt === retries) throw e;
+      await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
+    }
+  }
+  throw new Error('All retries exhausted');
+}
+
+function normalizeCertificateUrls(cert: Certificate): Certificate {
+  if (!cert?.attachments) return cert;
+  return {
+    ...cert,
+    attachments: cert.attachments
+      .map((att) => {
+        if (att.url && att.url.startsWith('/uploads/')) {
+          return { ...att, url: `${API_URL}${att.url}` };
+        }
+        return att;
+      })
+      .filter(
+        (att) =>
+          att.url &&
+          att.url.length > 0 &&
+          !att.url.startsWith('idb://') &&
+          !att.url.startsWith('blob:')
+      ),
+  };
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    if (data?.error) return data.error;
+  } catch (_) {}
+  return fallback;
+}
+
+function uploadViaPresignedPut(
+  uploadUrl: string,
+  file: File,
+  contentType: string,
+  onProgress: (percent: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.timeout = 5 * 60 * 1000;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress((event.loaded / event.total) * 100);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`Backblaze B2 upload failed with status ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new Error('Network error during Backblaze B2 upload'));
+    xhr.ontimeout = () => reject(new Error('Backblaze B2 upload timed out'));
+    xhr.send(file);
+  });
+}
+
+function uploadViaBackendProxy(
+  file: File,
+  onProgress: (percent: number) => void
+): Promise<{ url: string; id: string }> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_URL}/upload`);
+    const token = getAuthToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.timeout = 5 * 60 * 1000;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress((event.loaded / event.total) * 100);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const response = JSON.parse(xhr.response);
+          const resolvedUrl = response.url.startsWith('/')
+            ? `${API_URL}${response.url}`
+            : response.url;
+          resolve({ url: resolvedUrl, id: response.id });
+        } catch (_) {
+          reject(new Error('Upload response parse error'));
+        }
+      } else {
+        reject(new Error(`Upload failed (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network Error during upload'));
+    xhr.ontimeout = () => reject(new Error('Upload timed out'));
+    xhr.send(formData);
+  });
+}
+
+export const api = {
+  async loginSecure(
+    mode: 'ADMIN' | 'LOGIN' | 'REGISTER',
+    data: {
+      rollNumber?: string;
+      password?: string;
+      email?: string;
+      profile?: Partial<User>;
+    }
+  ): Promise<{ user: User; token: string }> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, ...data }),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Backend authentication failed.'));
+    }
+    const payload = await res.json();
+    if (payload?.token) {
+      setAuthToken(payload.token);
+    }
+    return payload;
+  },
+
+  async fetchBootstrap(): Promise<{ users: User[]; certificates: Certificate[] } | null> {
+    if (!getAuthToken()) return null;
+    try {
+      const res = await fetchWithRetry(
+        `${API_URL}/bootstrap`,
+        { method: 'GET', headers: authHeaders(false) },
+        2,
+        20000
+      );
+      if (res.status === 401) {
+        clearAuthToken();
+        return null;
+      }
+      if (!res.ok) throw new Error('Bootstrap failed');
+      const data = await res.json();
+      if (Array.isArray(data?.certificates)) {
+        data.certificates = data.certificates.map(normalizeCertificateUrls);
+      }
+      return data;
+    } catch (_) {
       return null;
     }
   },
 
-  async adminRestore() {
-      try {
-        const res = await fetchWithTimeout(`${API_URL}/admin/restore`, { 
-            method: 'POST',
-            headers: { 'ngrok-skip-browser-warning': 'true' }
-        });
-        if (!res.ok) throw new Error('Restore failed');
-        return res.json();
-      } catch (e) {
-        console.error(e);
-        return null;
-      }
+  async updateMyProfile(profile: Partial<User>): Promise<User> {
+    const res = await fetchWithTimeout(`${API_URL}/users/me`, {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify(profile),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update profile'));
+    const data = await res.json();
+    return data.user;
   },
 
-  // --- FILE UPLOAD (with XHR timeout) ---
-
-  async uploadFile(file: File, onProgress: (percent: number) => void): Promise<{ url: string, id: string }> {
-    return new Promise((resolve, reject) => {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${API_URL}/upload`);
-      xhr.setRequestHeader('ngrok-skip-browser-warning', 'true');
-      
-      // 5 minute timeout for large files through ngrok
-      xhr.timeout = 5 * 60 * 1000;
-
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) {
-          const percentComplete = (event.loaded / event.total) * 100;
-          onProgress(percentComplete);
-        }
-      };
-
-      xhr.onload = () => {
-        if (xhr.status === 200) {
-          try {
-            const response = JSON.parse(xhr.response);
-            // Convert relative server path to absolute URL
-            const fullUrl = `${API_URL}${response.url}`; 
-            resolve({ url: fullUrl, id: response.id });
-          } catch (e) {
-            console.warn("Upload response parse error");
-            reject(new Error("Upload response parse error"));
-          }
-        } else {
-           console.warn("Upload failed with status: " + xhr.status);
-           reject(new Error("Upload failed"));
-        }
-      };
-
-      xhr.onerror = () => {
-          console.warn("Network Error during upload");
-          reject(new Error("Network Error"));
-      };
-      
-      xhr.ontimeout = () => {
-          console.warn("Upload timed out");
-          reject(new Error("Upload timed out"));
-      };
-      
-      xhr.send(formData);
+  async adminUpdateUser(userId: string, profile: Partial<User>): Promise<User> {
+    const res = await fetchWithTimeout(`${API_URL}/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify(profile),
     });
-  }
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update user'));
+    const data = await res.json();
+    return data.user;
+  },
+
+  async createCertificate(cert: Certificate): Promise<Certificate> {
+    const res = await fetchWithTimeout(`${API_URL}/certificates`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify(cert),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to create certificate'));
+    const data = await res.json();
+    return normalizeCertificateUrls(data.certificate);
+  },
+
+  async updateCertificate(certId: string, cert: Partial<Certificate>): Promise<Certificate> {
+    const res = await fetchWithTimeout(`${API_URL}/certificates/${encodeURIComponent(certId)}`, {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify(cert),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update certificate'));
+    const data = await res.json();
+    return normalizeCertificateUrls(data.certificate);
+  },
+
+  async verifyCertificate(certId: string, verified: boolean): Promise<Certificate> {
+    const res = await fetchWithTimeout(`${API_URL}/certificates/${encodeURIComponent(certId)}/verify`, {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify({ verified }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to verify certificate'));
+    const data = await res.json();
+    return normalizeCertificateUrls(data.certificate);
+  },
+
+  async deleteCertificate(certId: string): Promise<void> {
+    const res = await fetchWithTimeout(`${API_URL}/certificates/${encodeURIComponent(certId)}`, {
+      method: 'DELETE',
+      headers: authHeaders(false),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete certificate'));
+  },
+
+  async bulkImport(
+    users: User[],
+    certificates: Certificate[]
+  ): Promise<{ users: User[]; certificates: Certificate[] }> {
+    const res = await fetchWithTimeout(
+      `${API_URL}/admin/bulk-import`,
+      {
+        method: 'POST',
+        headers: authHeaders(true),
+        body: JSON.stringify({ users, certificates }),
+      },
+      30000
+    );
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Bulk import failed'));
+    const data = await res.json();
+    return {
+      users: data.users || [],
+      certificates: (data.certificates || []).map(normalizeCertificateUrls),
+    };
+  },
+
+  async uploadFile(
+    file: File,
+    onProgress: (percent: number) => void
+  ): Promise<{ url: string; id: string; key?: string }> {
+    const contentType = file.type || 'image/jpeg';
+    const presignRes = await fetchWithTimeout(`${API_URL}/uploads/presign`, {
+      method: 'POST',
+      headers: authHeaders(true),
+      body: JSON.stringify({
+        contentType,
+        size: file.size,
+        fileName: file.name,
+      }),
+    });
+
+    if (!presignRes.ok) {
+      throw new Error(await parseErrorMessage(presignRes, 'Failed to prepare upload'));
+    }
+
+    const presignData = await presignRes.json();
+    if (
+      (presignData.mode === 'b2-presigned' || presignData.mode === 'r2-presigned') &&
+      presignData.uploadUrl
+    ) {
+      await uploadViaPresignedPut(presignData.uploadUrl, file, contentType, onProgress);
+      return {
+        url: presignData.publicUrl,
+        id: presignData.id,
+        key: presignData.key,
+      };
+    }
+
+    return uploadViaBackendProxy(file, onProgress);
+  },
 };
