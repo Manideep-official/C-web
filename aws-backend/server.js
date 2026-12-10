@@ -342,13 +342,13 @@ app.get('/', (req, res) => {
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Students_ERA Backend | Active</title>
+            <title>C-web Backend | Active</title>
             <script src="https://cdn.tailwindcss.com"></script>
         </head>
         <body class="bg-indigo-50 flex items-center justify-center min-h-screen p-4">
             <div class="bg-white rounded-3xl shadow-2xl p-10 max-w-lg w-full text-center border border-indigo-100">
-                <div class="w-20 h-20 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-4xl font-extrabold mx-auto mb-6 shadow-lg rotate-3">S</div>
-                <h1 class="text-3xl font-black text-slate-800 mb-2">Students<span class="text-indigo-600">_ERA</span></h1>
+                <div class="w-20 h-20 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-4xl font-extrabold mx-auto mb-6 shadow-lg rotate-3">C</div>
+                <h1 class="text-3xl font-black text-slate-800 mb-2">C-<span class="text-indigo-600">web</span></h1>
                 <p class="text-indigo-600 font-bold mb-8 tracking-widest uppercase text-xs">API Status: Online (AWS)</p>
                 
                 <div class="space-y-4 mb-8">
@@ -392,7 +392,7 @@ app.get('/verify/:id', (req, res) => {
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>Certificate Not Found | Students_ERA</title>
+                <title>Certificate Not Found | C-web</title>
                 <script src="https://cdn.tailwindcss.com"></script>
                 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
                 <style>body { font-family: 'Inter', sans-serif; }</style>
@@ -464,8 +464,8 @@ app.get('/verify/:id', (req, res) => {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${cert.title} — ${student.name} | Students_ERA</title>
-    <meta name="description" content="${student.name} (${student.rollNumber}) — ${cert.title} at ${cert.organizer}. ${cert.category} achievement verified on Students_ERA.">
+    <title>${cert.title} — ${student.name} | C-web</title>
+    <meta name="description" content="${student.name} (${student.rollNumber}) — ${cert.title} at ${cert.organizer}. ${cert.category} achievement verified on C-web.">
     <meta property="og:title" content="${cert.title} — ${student.name}">
     <meta property="og:description" content="${cert.category} | ${cert.type} | ${cert.organizer} — ${cert.description ? cert.description.substring(0, 150) : ''}">
     ${ogImage ? `<meta property="og:image" content="${ogImage}">` : ''}
@@ -483,8 +483,8 @@ app.get('/verify/:id', (req, res) => {
 
         <div class="flex items-center justify-between mb-8">
             <div class="flex items-center gap-2.5">
-                <div class="w-9 h-9 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-xl flex items-center justify-center text-white font-black text-sm shadow-lg shadow-indigo-200 rotate-3">S</div>
-                <span class="font-black text-xl tracking-tight text-slate-900">Students<span class="text-indigo-600">_ERA</span></span>
+                <div class="w-9 h-9 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-xl flex items-center justify-center text-white font-black text-sm shadow-lg shadow-indigo-200 rotate-3">C</div>
+                <span class="font-black text-xl tracking-tight text-slate-900">C-<span class="text-indigo-600">web</span></span>
             </div>
             ${verifiedBadge}
         </div>
@@ -565,7 +565,7 @@ app.get('/verify/:id', (req, res) => {
         </div>
 
         <div class="text-center mt-8 space-y-2">
-            <p class="text-slate-400 text-xs font-medium">Verified on Students_ERA — Student Achievement Verification Portal</p>
+            <p class="text-slate-400 text-xs font-medium">Verified on C-web — Student Achievement Verification Portal</p>
             <p class="text-slate-300 text-[10px]">This page is auto-generated. Data accuracy is subject to faculty verification.</p>
         </div>
     </div>
