@@ -2,7 +2,7 @@
   "name": "students-era-aws-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "Students ERA Express + Socket.IO backend configured for AWS deployment",
+  "description": "C-web Express + Socket.IO backend configured for AWS deployment",
   "main": "server.js",
   "engines": {
     "node": ">=18.0.0"

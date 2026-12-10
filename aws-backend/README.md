@@ -1,4 +1,4 @@
-# Students ERA — AWS Backend Deployment
+# C-web — AWS Backend Deployment
 
 This directory contains the AWS-ready Express + Socket.IO backend (without `ngrok.exe` or Windows-specific scripts).
 

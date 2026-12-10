@@ -1,6 +1,6 @@
-# Students ERA
+# C-web
 
-Students ERA is a student achievement portal for managing student profiles, certificates, activity records, uploads, sync, and mobile/web builds.
+C-web is a student achievement portal for managing student profiles, certificates, activity records, uploads, sync, and mobile/web builds.
 
 This repository contains the frontend web app, Capacitor Android project, production `dist/` build, and setup templates. The private backend, student data, API keys, and local environment files are intentionally not committed.
 

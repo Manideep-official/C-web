@@ -641,7 +641,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     }
 
     const rows = buildExportRows(allStudents, filteredCerts);
-    downloadExcel(rows, `Students_ERA_${dateRangeLabel}.xlsx`);
+    downloadExcel(rows, `C-web_${dateRangeLabel}.xlsx`);
     setShowExportModal(false);
   };
 
@@ -650,8 +650,8 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       {/* 1. Header */}
       <header className="bg-emerald-900 text-white px-3 md:px-6 min-h-[4rem] pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2 flex items-center justify-between shadow-md flex-shrink-0 z-30 gap-1 md:gap-4 overflow-x-auto no-scrollbar">
           <div className="flex items-center gap-2 md:gap-3 flex-shrink-0 min-w-0">
-            <img src="/logo.png" alt="Students ERA Logo" className="w-7 h-7 md:w-8 md:h-8 object-cover rounded-lg shadow-sm shadow-emerald-900/20 flex-shrink-0" />
-            <span className="font-black text-base md:text-xl tracking-tight text-white app-logo truncate">Students<span className="text-emerald-300 hidden sm:inline">_ERA</span> <span className="text-[10px] md:text-sm font-bold ml-1 opacity-70">Admin</span></span>
+            <img src="/logo.png" alt="C-web Logo" className="w-7 h-7 md:w-8 md:h-8 object-cover rounded-lg shadow-sm shadow-emerald-900/20 flex-shrink-0" />
+            <span className="font-black text-base md:text-xl tracking-tight text-white app-logo truncate">C-<span className="text-emerald-300 hidden sm:inline">web</span> <span className="text-[10px] md:text-sm font-bold ml-1 opacity-70">Admin</span></span>
           </div>
          
          <div className="flex items-center gap-1.5 md:gap-5 flex-shrink-0">

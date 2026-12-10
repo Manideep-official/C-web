@@ -599,7 +599,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
            <div className="w-7 h-7 md:w-8 md:h-8 bg-white rounded-lg flex items-center justify-center shadow-sm shadow-indigo-100 overflow-hidden hover:scale-105 transition-transform flex-shrink-0">
                <img src="/logo.png" alt="Logo" className="w-full h-full object-cover" />
            </div>
-           <span className="font-black text-lg md:text-xl tracking-tight hidden sm:block text-gray-900 app-logo truncate">Students<span className="text-indigo-600">_ERA</span></span>
+           <span className="font-black text-lg md:text-xl tracking-tight hidden sm:block text-gray-900 app-logo truncate">C-<span className="text-indigo-600">web</span></span>
          </div>
          
          {/* Center: Controls or Global Search */}

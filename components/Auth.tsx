@@ -161,10 +161,10 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
                     <div className="text-center mb-8 relative z-10">
                           <div className="w-24 h-24 bg-white rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-xl shadow-indigo-100 transform hover:scale-105 transition-transform duration-300 overflow-hidden">
-                              <img src="/logo.png" alt="Students ERA Logo" className="w-full h-full object-cover" />
+                              <img src="/logo.png" alt="C-web Logo" className="w-full h-full object-cover" />
                           </div>
                         <h1 className="text-3xl font-black text-gray-900 tracking-tight mb-1 app-logo">
-                            Students<span className="text-indigo-600">_ERA</span>
+                            C-<span className="text-indigo-600">web</span>
                         </h1>
                         <p className="text-xs text-gray-400 font-bold uppercase tracking-[0.2em]">{mode === 'ADMIN' ? 'Faculty Admin Gateway' : 'Student Auth Gateway'}</p>
                     </div>
