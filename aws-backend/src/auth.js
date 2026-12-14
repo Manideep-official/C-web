@@ -43,6 +43,22 @@ function signToken(user) {
     );
 }
 
+function signStepToken(payload) {
+    return jwt.sign(
+        { ...payload, purpose: 'auth-step' },
+        getJwtSecret(),
+        { expiresIn: '10m' }
+    );
+}
+
+function verifyStepToken(token) {
+    const decoded = jwt.verify(token, getJwtSecret());
+    if (decoded?.purpose !== 'auth-step') {
+        throw new Error('Invalid step token purpose.');
+    }
+    return decoded;
+}
+
 function verifyToken(token) {
     return jwt.verify(token, getJwtSecret());
 }
@@ -99,6 +115,8 @@ module.exports = {
     hashSecret,
     verifySecret,
     signToken,
+    signStepToken,
+    verifyStepToken,
     verifyToken,
     requireAuth,
     requireAdmin,

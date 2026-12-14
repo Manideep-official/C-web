@@ -21,12 +21,15 @@ const {
     hashSecret,
     verifySecret,
     signToken,
+    signStepToken,
+    verifyStepToken,
     requireAuth,
     requireAdmin,
     socketAuthMiddleware
 } = require('./src/auth');
 const b2 = require('./src/b2');
-const otpService = require('./src/otp');
+const firebaseAuth = require('./src/firebaseAuth');
+const gmail = require('./src/gmail');
 const { runSeed } = require('./src/seed');
 
 // ============================================================
@@ -241,7 +244,8 @@ app.get('/health', async (req, res) => {
             storage: b2.isB2Configured()
                 ? (cfg.publicUrl ? 'backblaze-b2-public' : 'backblaze-b2-private')
                 : 'local-disk',
-            otp: otpService.isBrevoConfigured() ? 'brevo' : 'unconfigured',
+            firebaseAuth: firebaseAuth.isFirebaseAuthConfigured() ? 'configured' : 'unconfigured',
+            gmailResetOtp: gmail.isGmailApiConfigured() ? 'gmail-api' : 'unconfigured',
             uptime: Math.floor(process.uptime()),
             clients: connectedClients,
             timestamp: new Date().toISOString()
@@ -285,7 +289,7 @@ app.get('/', (req, res) => {
                     </div>
                     <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100 text-left">
                         <p class="text-xs font-bold text-blue-400 uppercase tracking-tighter mb-1">Infrastructure</p>
-                        <p class="font-mono text-sm text-blue-700">MySQL 8 • ${escapeHtml(storageMode)} • Brevo OTP • JWT</p>
+                        <p class="font-mono text-sm text-blue-700">MySQL 8 • ${escapeHtml(storageMode)} • Firebase + Gmail API • JWT</p>
                     </div>
                 </div>
                 <div class="pt-6 border-t border-slate-100 flex justify-center gap-4">
@@ -436,18 +440,13 @@ app.get('/verify/:id', async (req, res) => {
 });
 
 // ============================================================
-//  AUTH ROUTES (Student & Faculty 2FA via Brevo Gmail OTP, Admin Password)
+//  AUTH ROUTES (Page-by-Page Password, Firebase Google Sign-In, Gmail API Reset)
 // ============================================================
-app.post('/auth/otp/request', authLimiter, async (req, res) => {
-    try {
-        const { mode, rollNumber, password, facultyId, name, email, profile } = req.body || {};
 
-        let accountType;
-        let accountKey;
-        let targetEmail = '';
-        let recipientName = '';
-        let existingUser = null;
-        let pendingProfile = profile && typeof profile === 'object' ? { ...profile } : {};
+// Step 1: Verify Student (Roll Number + AAPAR ID) or Faculty (Name + Faculty ID)
+app.post('/auth/verify-registry', authLimiter, async (req, res) => {
+    try {
+        const { mode, rollNumber, aaparId, password, facultyId, name } = req.body || {};
 
         if (mode === 'FACULTY') {
             const normalizedFacId = (facultyId || '').trim().toUpperCase();
@@ -463,197 +462,229 @@ app.post('/auth/otp/request', authLimiter, async (req, res) => {
                 });
             }
 
-            accountType = 'FACULTY';
-            accountKey = normalizedFacId;
-            existingUser = await db.getUserByFacultyId(normalizedFacId);
-            recipientName = existingUser?.name || account.name;
+            const rawUser = await db.getUserRawByFacultyId(normalizedFacId);
+            const stepToken = signStepToken({
+                accountType: 'FACULTY',
+                accountKey: normalizedFacId
+            });
 
-            if (existingUser && existingUser.emailVerified && otpService.isValidEmail(existingUser.email)) {
-                targetEmail = existingUser.email.trim().toLowerCase();
-            } else {
-                const candidate = (email || profile?.email || account.email || '').trim().toLowerCase();
-                if (!otpService.isValidEmail(candidate)) {
-                    return res.status(400).json({ error: 'A valid Gmail address is required for OTP verification.' });
-                }
-                if (await db.isEmailClaimedByOtherUser(candidate, existingUser?.id)) {
-                    return res.status(409).json({ error: 'This Gmail address is already linked to another account.' });
-                }
-                targetEmail = candidate;
-            }
-            pendingProfile = {
-                ...pendingProfile,
-                name: account.name,
-                department: pendingProfile.department || account.department,
-                designation: pendingProfile.designation || account.designation
-            };
-        } else {
-            // STUDENT or REGISTER
-            const normalizedRoll = (rollNumber || '').trim().toUpperCase();
-            const normalizedPwd = (password || '').trim();
-            if (!normalizedRoll || !normalizedPwd) {
-                return res.status(400).json({ error: 'Roll Number and AAPAR ID are required.' });
-            }
-
-            const account = await db.findValidStudent(normalizedRoll);
-            if (!account || !verifySecret(normalizedPwd, account.secret_hash)) {
-                return res.status(401).json({
-                    error: 'Invalid Roll Number or AAPAR ID. Please check your credentials against the system registry.'
-                });
-            }
-
-            accountType = 'STUDENT';
-            accountKey = normalizedRoll;
-            existingUser = await db.getUserByRoll(normalizedRoll);
-            recipientName = pendingProfile?.name?.trim() || existingUser?.name || account.name || 'Student';
-
-            if (existingUser && existingUser.emailVerified && otpService.isValidEmail(existingUser.email)) {
-                targetEmail = existingUser.email.trim().toLowerCase();
-            } else {
-                const candidate = (email || profile?.email || account.email || '').trim().toLowerCase();
-                if (!otpService.isValidEmail(candidate)) {
-                    return res.status(400).json({ error: 'A valid Gmail address is required for OTP verification.' });
-                }
-                if (await db.isEmailClaimedByOtherUser(candidate, existingUser?.id)) {
-                    return res.status(409).json({ error: 'This Gmail address is already linked to another account.' });
-                }
-                targetEmail = candidate;
-            }
-        }
-
-        // Cooldown check per email
-        const latest = await db.getLatestOtpForEmail(targetEmail);
-        if (latest && !latest.consumed_at) {
-            const elapsedSec = (Date.now() - new Date(latest.created_at).getTime()) / 1000;
-            if (elapsedSec < OTP_COOLDOWN_SECONDS) {
-                const waitSec = Math.ceil(OTP_COOLDOWN_SECONDS - elapsedSec);
-                return res.status(429).json({
-                    error: `Please wait ${waitSec}s before requesting another OTP.`
-                });
-            }
-        }
-
-        const otp = otpService.generateNumericOtp(6);
-        const challengeId = crypto.randomUUID();
-        await db.createOtpChallenge({
-            challengeId,
-            accountType,
-            accountKey,
-            email: targetEmail,
-            otpHash: hashSecret(otp),
-            profile: pendingProfile,
-            ttlSeconds: OTP_TTL_SECONDS
-        });
-
-        const delivery = await otpService.sendOtpEmail({
-            toEmail: targetEmail,
-            recipientName,
-            otp,
-            roleLabel: accountType === 'FACULTY' ? 'Faculty' : 'Student'
-        });
-
-        return res.json({
-            challengeId,
-            maskedEmail: otpService.maskEmail(targetEmail),
-            expiresInSeconds: OTP_TTL_SECONDS,
-            ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {})
-        });
-    } catch (err) {
-        console.error('  ❌ OTP request error:', err.message);
-        return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to send OTP.' });
-    }
-});
-
-app.post('/auth/otp/verify', authLimiter, async (req, res) => {
-    try {
-        const { challengeId, otp } = req.body || {};
-        if (!challengeId || !otp) {
-            return res.status(400).json({ error: 'Challenge ID and 6-digit OTP are required.' });
-        }
-
-        const challenge = await db.getOtpChallenge(String(challengeId));
-        if (!challenge) {
-            return res.status(404).json({ error: 'OTP challenge not found. Please request a new code.' });
-        }
-        if (challenge.consumed_at) {
-            return res.status(400).json({ error: 'This OTP has already been used. Request a new one.' });
-        }
-        if (new Date(challenge.expires_at).getTime() < Date.now()) {
-            return res.status(400).json({ error: 'OTP expired. Please request a new verification code.' });
-        }
-        if (challenge.attempts >= challenge.max_attempts) {
-            return res.status(429).json({ error: 'Too many invalid OTP attempts. Request a new verification code.' });
-        }
-
-        const valid = verifySecret(String(otp).trim(), challenge.otp_hash);
-        if (!valid) {
-            await db.incrementOtpAttempt(challenge.challenge_id);
-            const remaining = Math.max(0, challenge.max_attempts - (challenge.attempts + 1));
-            return res.status(401).json({
-                error: remaining > 0
-                    ? `Invalid OTP. ${remaining} attempt(s) remaining.`
-                    : 'Invalid OTP. Maximum attempts reached; please request a new code.'
+            return res.json({
+                stepToken,
+                accountType: 'FACULTY',
+                accountKey: normalizedFacId,
+                hasPassword: Boolean(rawUser?.password_hash),
+                hasGoogleLinked: Boolean(rawUser?.firebase_uid),
+                maskedEmail: rawUser?.email_verified ? gmail.maskEmail(rawUser.email) : '',
+                suggestedName: rawUser?.name || account.name,
+                department: rawUser?.department || account.department || '',
+                designation: rawUser?.designation || account.designation || 'Assistant Professor'
             });
         }
 
-        await db.consumeOtpChallenge(challenge.challenge_id);
-        const profile = typeof challenge.profile_json === 'string'
-            ? JSON.parse(challenge.profile_json)
-            : (challenge.profile_json || {});
+        // Student Step 1
+        const normalizedRoll = (rollNumber || '').trim().toUpperCase();
+        const secret = (aaparId || password || '').trim();
+        if (!normalizedRoll || !secret) {
+            return res.status(400).json({ error: 'Roll Number and AAPAR ID are required.' });
+        }
+
+        const account = await db.findValidStudent(normalizedRoll);
+        if (!account || !verifySecret(secret, account.secret_hash)) {
+            return res.status(401).json({
+                error: 'Invalid Roll Number or AAPAR ID. Please check your credentials against the system registry.'
+            });
+        }
+
+        const rawUser = await db.getUserRawByRoll(normalizedRoll);
+        const stepToken = signStepToken({
+            accountType: 'STUDENT',
+            accountKey: normalizedRoll
+        });
+
+        return res.json({
+            stepToken,
+            accountType: 'STUDENT',
+            accountKey: normalizedRoll,
+            hasPassword: Boolean(rawUser?.password_hash),
+            hasGoogleLinked: Boolean(rawUser?.firebase_uid),
+            maskedEmail: rawUser?.email_verified ? gmail.maskEmail(rawUser.email) : '',
+            suggestedName: rawUser?.name || (account.name && account.name !== 'Student' ? account.name : ''),
+            department: rawUser?.department || account.department || ''
+        });
+    } catch (err) {
+        console.error('  ❌ Verify registry error:', err.message);
+        return res.status(500).json({ error: 'Internal server error during registry verification.' });
+    }
+});
+
+// Step 2A: Returning user enters personal password
+app.post('/auth/login-password', authLimiter, async (req, res) => {
+    try {
+        const { stepToken, password, firebaseIdToken } = req.body || {};
+        if (!stepToken || !password) {
+            return res.status(400).json({ error: 'Step token and password are required.' });
+        }
+
+        let step;
+        try {
+            step = verifyStepToken(stepToken);
+        } catch (_) {
+            return res.status(401).json({ error: 'Verification step expired. Please re-verify your ID.' });
+        }
+
+        const rawUser = step.accountType === 'FACULTY'
+            ? await db.getUserRawByFacultyId(step.accountKey)
+            : await db.getUserRawByRoll(step.accountKey);
+
+        if (!rawUser || !rawUser.password_hash) {
+            return res.status(400).json({ error: 'Password not set up yet. Please complete first-time setup.' });
+        }
+
+        if (!verifySecret(String(password), rawUser.password_hash)) {
+            return res.status(401).json({ error: 'Incorrect password.' });
+        }
+
+        let user = db.mapUserRow(rawUser);
+
+        // Optionally link Google account if firebaseIdToken provided
+        if (firebaseIdToken) {
+            const googleUser = await firebaseAuth.verifyFirebaseIdToken(firebaseIdToken);
+            if (await db.isFirebaseUidClaimedByOtherUser(googleUser.uid, rawUser.id)) {
+                return res.status(409).json({ error: 'This Google account is already linked to another user.' });
+            }
+            if (await db.isEmailClaimedByOtherUser(googleUser.email, rawUser.id)) {
+                return res.status(409).json({ error: 'This Gmail address is already linked to another user.' });
+            }
+            user = await db.setUserPasswordAndGoogle(rawUser.id, {
+                firebaseUid: googleUser.uid,
+                email: googleUser.email,
+                emailVerified: true
+            });
+            broadcastUserDelta(user);
+        }
+
+        const token = signToken(user);
+        return res.json({ user, token });
+    } catch (err) {
+        console.error('  ❌ Password login error:', err.message);
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Password login failed.' });
+    }
+});
+
+// Step 2B: First-time setup — set personal password + verify & link Gmail via Firebase Sign-In with Google
+app.post('/auth/setup-account', authLimiter, async (req, res) => {
+    try {
+        const { stepToken, password, firebaseIdToken, profile } = req.body || {};
+        if (!stepToken || !password || !firebaseIdToken) {
+            return res.status(400).json({ error: 'Password and Sign in with Google verification are required.' });
+        }
+        if (String(password).length < 6) {
+            return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        }
+
+        let step;
+        try {
+            step = verifyStepToken(stepToken);
+        } catch (_) {
+            return res.status(401).json({ error: 'Verification step expired. Please start again.' });
+        }
+
+        const googleUser = await firebaseAuth.verifyFirebaseIdToken(firebaseIdToken);
+        const passwordHash = hashSecret(String(password));
+        const p = profile && typeof profile === 'object' ? profile : {};
 
         let user;
-        if (challenge.account_type === 'FACULTY') {
-            const facId = challenge.account_key;
+        if (step.accountType === 'FACULTY') {
+            const facId = step.accountKey;
             const account = await db.findValidFaculty(facId);
-            const existing = await db.getUserByFacultyId(facId);
+            const existing = await db.getUserRawByFacultyId(facId);
+
+            if (existing?.password_hash) {
+                return res.status(409).json({ error: 'Account already configured. Please log in with your password.' });
+            }
+            if (await db.isFirebaseUidClaimedByOtherUser(googleUser.uid, existing?.id)) {
+                return res.status(409).json({ error: 'This Google account is already linked to another user.' });
+            }
+            if (await db.isEmailClaimedByOtherUser(googleUser.email, existing?.id)) {
+                return res.status(409).json({ error: 'This Gmail address is already linked to another user.' });
+            }
+
             if (!existing) {
                 user = await db.createUser({
                     id: 'fac_' + facId.toLowerCase().replace(/[^a-z0-9]/g, ''),
-                    name: profile.name || account?.name || 'Faculty',
-                    email: challenge.email,
+                    name: account?.name || googleUser.name || 'Faculty',
+                    email: googleUser.email,
                     emailVerified: true,
+                    firebaseUid: googleUser.uid,
+                    passwordHash,
                     rollNumber: facId,
                     facultyId: facId,
                     role: 'FACULTY',
-                    department: profile.department || account?.department || 'AI&ML',
-                    designation: profile.designation || account?.designation || 'Assistant Professor',
+                    department: p.department || account?.department || 'AI&ML',
+                    designation: p.designation || account?.designation || 'Assistant Professor',
                     year: 'N/A',
-                    mobile: profile.mobile || ''
+                    mobile: p.mobile || ''
                 });
             } else {
-                user = await db.updateUserProfile(existing.id, {
-                    email: challenge.email,
-                    emailVerified: true,
-                    ...(profile.designation ? { designation: profile.designation } : {}),
-                    ...(profile.department ? { department: profile.department } : {}),
-                    ...(profile.mobile ? { mobile: profile.mobile } : {})
+                user = await db.setUserPasswordAndGoogle(existing.id, {
+                    passwordHash,
+                    firebaseUid: googleUser.uid,
+                    email: googleUser.email,
+                    emailVerified: true
                 });
+                if (p.department || p.designation || p.mobile) {
+                    user = await db.updateUserProfile(existing.id, {
+                        ...(p.department ? { department: p.department } : {}),
+                        ...(p.designation ? { designation: p.designation } : {}),
+                        ...(p.mobile ? { mobile: p.mobile } : {})
+                    });
+                }
             }
         } else {
-            const roll = challenge.account_key;
+            const roll = step.accountKey;
             const account = await db.findValidStudent(roll);
-            const existing = await db.getUserByRoll(roll);
+            const existing = await db.getUserRawByRoll(roll);
+
+            if (existing?.password_hash) {
+                return res.status(409).json({ error: 'Account already configured. Please log in with your password.' });
+            }
+            if (await db.isFirebaseUidClaimedByOtherUser(googleUser.uid, existing?.id)) {
+                return res.status(409).json({ error: 'This Google account is already linked to another user.' });
+            }
+            if (await db.isEmailClaimedByOtherUser(googleUser.email, existing?.id)) {
+                return res.status(409).json({ error: 'This Gmail address is already linked to another user.' });
+            }
+
             if (!existing) {
                 user = await db.createUser({
                     id: 's_' + roll.toLowerCase().replace(/[^a-z0-9]/g, ''),
-                    name: profile.name?.trim() || account?.name || 'Student',
-                    email: challenge.email,
+                    name: p.name?.trim() || googleUser.name || account?.name || 'Student',
+                    email: googleUser.email,
                     emailVerified: true,
+                    firebaseUid: googleUser.uid,
+                    passwordHash,
                     rollNumber: roll,
                     role: 'STUDENT',
-                    department: account?.department || 'Unknown',
-                    year: profile.year || '1st',
-                    branch: profile.branch || '',
-                    mobile: profile.mobile || ''
+                    department: account?.department || p.branch || 'Unknown',
+                    year: p.year || '1st',
+                    branch: p.branch || '',
+                    mobile: p.mobile || ''
                 });
             } else {
-                user = await db.updateUserProfile(existing.id, {
-                    email: challenge.email,
-                    emailVerified: true,
-                    ...(profile.name ? { name: profile.name } : {}),
-                    ...(profile.branch ? { branch: profile.branch } : {}),
-                    ...(profile.year ? { year: profile.year } : {}),
-                    ...(profile.mobile ? { mobile: profile.mobile } : {})
+                user = await db.setUserPasswordAndGoogle(existing.id, {
+                    passwordHash,
+                    firebaseUid: googleUser.uid,
+                    email: googleUser.email,
+                    emailVerified: true
                 });
+                if (p.name || p.branch || p.year || p.mobile) {
+                    user = await db.updateUserProfile(existing.id, {
+                        ...(p.name ? { name: p.name } : {}),
+                        ...(p.branch ? { branch: p.branch } : {}),
+                        ...(p.year ? { year: p.year } : {}),
+                        ...(p.mobile ? { mobile: p.mobile } : {})
+                    });
+                }
             }
         }
 
@@ -661,11 +692,206 @@ app.post('/auth/otp/verify', authLimiter, async (req, res) => {
         const token = signToken(user);
         return res.json({ user, token });
     } catch (err) {
-        console.error('  ❌ OTP verify error:', err.message);
-        return res.status(500).json({ error: 'Internal server error verifying OTP.' });
+        console.error('  ❌ Account setup error:', err.message);
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Account setup failed.' });
     }
 });
 
+// Direct Sign in with Google (Firebase) for linked accounts
+app.post('/auth/google', authLimiter, async (req, res) => {
+    try {
+        const { idToken } = req.body || {};
+        const googleUser = await firebaseAuth.verifyFirebaseIdToken(idToken);
+
+        const user = await db.getUserByFirebaseOrEmail(googleUser.uid, googleUser.email);
+        if (!user) {
+            return res.status(404).json({
+                needsSetup: true,
+                googleEmail: googleUser.email,
+                googleName: googleUser.name,
+                error: 'Google account is not linked yet. Verify your Student Roll Number or Faculty ID to link it.'
+            });
+        }
+
+        // Backfill firebase_uid if matched by verified email
+        const rawUser = await db.getUserRawById(user.id);
+        let finalUser = user;
+        if (rawUser && !rawUser.firebase_uid) {
+            finalUser = await db.setUserPasswordAndGoogle(user.id, {
+                firebaseUid: googleUser.uid,
+                email: googleUser.email,
+                emailVerified: true
+            });
+        }
+
+        const token = signToken(finalUser);
+        return res.json({ user: finalUser, token });
+    } catch (err) {
+        console.error('  ❌ Google Sign-In error:', err.message);
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Google authentication failed.' });
+    }
+});
+
+// Forgot Password Step 1: Send OTP via Google Gmail API ONLY
+app.post('/auth/password-reset/request', authLimiter, async (req, res) => {
+    try {
+        const { role, identifier } = req.body || {};
+        const cleanId = (identifier || '').trim();
+        if (!cleanId) {
+            return res.status(400).json({ error: 'Roll Number, Faculty ID, or registered Gmail is required.' });
+        }
+
+        let targetEmail = '';
+        let recipientName = '';
+        let accountType = 'STUDENT';
+        let accountKey = '';
+
+        if (role === 'ADMIN') {
+            const adminAccount = await db.findValidAdmin(cleanId.toLowerCase());
+            if (!adminAccount) {
+                return res.status(404).json({ error: 'Admin account not found.' });
+            }
+            accountType = 'ADMIN';
+            accountKey = adminAccount.email.toLowerCase();
+            targetEmail = adminAccount.email.toLowerCase();
+            recipientName = adminAccount.name || 'Administrator';
+        } else {
+            let rawUser = null;
+            if (role === 'FACULTY') {
+                rawUser = await db.getUserRawByFacultyId(cleanId.toUpperCase());
+            } else if (role === 'STUDENT') {
+                rawUser = await db.getUserRawByRoll(cleanId.toUpperCase());
+            }
+            if (!rawUser && gmail.isValidEmail(cleanId)) {
+                rawUser = await db.getUserByVerifiedEmail(cleanId.toLowerCase());
+            }
+
+            if (!rawUser) {
+                return res.status(404).json({
+                    error: 'No registered account found. Complete first-time Sign Up first.'
+                });
+            }
+            if (!rawUser.email_verified || !gmail.isValidEmail(rawUser.email)) {
+                return res.status(400).json({
+                    error: 'No verified Gmail linked to this account. Sign in with Google first or contact Admin.'
+                });
+            }
+
+            accountType = rawUser.role;
+            accountKey = rawUser.role === 'ADMIN'
+                ? rawUser.email.toLowerCase()
+                : (rawUser.faculty_id || rawUser.roll_number);
+            targetEmail = rawUser.email.toLowerCase();
+            recipientName = rawUser.name;
+        }
+
+        const latest = await db.getLatestOtpForEmail(targetEmail);
+        if (latest && !latest.consumed_at) {
+            const elapsedSec = (Date.now() - new Date(latest.created_at).getTime()) / 1000;
+            if (elapsedSec < OTP_COOLDOWN_SECONDS) {
+                const waitSec = Math.ceil(OTP_COOLDOWN_SECONDS - elapsedSec);
+                return res.status(429).json({ error: `Please wait ${waitSec}s before requesting another OTP.` });
+            }
+        }
+
+        const otp = gmail.generateNumericOtp(6);
+        const challengeId = crypto.randomUUID();
+        await db.createOtpChallenge({
+            challengeId,
+            accountType,
+            accountKey,
+            email: targetEmail,
+            otpHash: hashSecret(otp),
+            profile: { purpose: 'PASSWORD_RESET' },
+            ttlSeconds: OTP_TTL_SECONDS
+        });
+
+        const delivery = await gmail.sendPasswordResetOtpEmail({
+            toEmail: targetEmail,
+            recipientName,
+            otp,
+            roleLabel: accountType === 'FACULTY' ? 'Faculty' : accountType === 'ADMIN' ? 'Admin' : 'Student'
+        });
+
+        return res.json({
+            challengeId,
+            maskedEmail: gmail.maskEmail(targetEmail),
+            expiresInSeconds: OTP_TTL_SECONDS,
+            ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {})
+        });
+    } catch (err) {
+        console.error('  ❌ Password reset request error:', err.message);
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to send reset OTP.' });
+    }
+});
+
+// Forgot Password Step 2: Verify Gmail API OTP and update password
+app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
+    try {
+        const { challengeId, otp, newPassword } = req.body || {};
+        if (!challengeId || !otp || !newPassword) {
+            return res.status(400).json({ error: 'Challenge ID, 6-digit OTP, and new password are required.' });
+        }
+        if (String(newPassword).length < 6) {
+            return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        }
+
+        const challenge = await db.getOtpChallenge(String(challengeId));
+        if (!challenge) {
+            return res.status(404).json({ error: 'Reset challenge not found. Request a new OTP.' });
+        }
+        if (challenge.consumed_at) {
+            return res.status(400).json({ error: 'This OTP was already used. Request a new one.' });
+        }
+        if (new Date(challenge.expires_at).getTime() < Date.now()) {
+            return res.status(400).json({ error: 'OTP expired. Request a new verification code.' });
+        }
+        if (challenge.attempts >= challenge.max_attempts) {
+            return res.status(429).json({ error: 'Too many wrong attempts. Request a new OTP.' });
+        }
+
+        if (!verifySecret(String(otp).trim(), challenge.otp_hash)) {
+            await db.incrementOtpAttempt(challenge.challenge_id);
+            const remaining = Math.max(0, challenge.max_attempts - (challenge.attempts + 1));
+            return res.status(401).json({
+                error: remaining > 0
+                    ? `Invalid OTP. ${remaining} attempt(s) remaining.`
+                    : 'Invalid OTP. Maximum attempts reached; request a new code.'
+            });
+        }
+
+        await db.consumeOtpChallenge(challenge.challenge_id);
+        const newHash = hashSecret(String(newPassword));
+
+        if (challenge.account_type === 'ADMIN') {
+            await db.updateAdminSecretHash(challenge.account_key, newHash);
+            const adminUser = await db.getUserByVerifiedEmail(challenge.account_key);
+            if (adminUser) {
+                await db.setUserPasswordAndGoogle(adminUser.id, { passwordHash: newHash });
+            }
+        } else if (challenge.account_type === 'FACULTY') {
+            const facUser = await db.getUserRawByFacultyId(challenge.account_key);
+            if (facUser) {
+                await db.setUserPasswordAndGoogle(facUser.id, { passwordHash: newHash });
+            }
+        } else {
+            const stuUser = await db.getUserRawByRoll(challenge.account_key);
+            if (stuUser) {
+                await db.setUserPasswordAndGoogle(stuUser.id, { passwordHash: newHash });
+            }
+        }
+
+        return res.json({
+            reset: true,
+            message: 'Password reset successful. Please sign in with your new password.'
+        });
+    } catch (err) {
+        console.error('  ❌ Password reset verify error:', err.message);
+        return res.status(500).json({ error: 'Failed to reset password.' });
+    }
+});
+
+// Admin Login (Email + Password)
 app.post('/auth/login', authLimiter, async (req, res) => {
     try {
         const { mode, email, password } = req.body || {};
@@ -688,6 +914,7 @@ app.post('/auth/login', authLimiter, async (req, res) => {
                 name: account.name || 'Administrator',
                 email: normalizedEmail,
                 emailVerified: true,
+                passwordHash: account.secret_hash,
                 role: 'ADMIN',
                 rollNumber: 'ADMIN',
                 department: 'ADMIN',
@@ -699,7 +926,7 @@ app.post('/auth/login', authLimiter, async (req, res) => {
         }
 
         return res.status(400).json({
-            error: 'Student and Faculty logins require Gmail OTP verification via /auth/otp/request and /auth/otp/verify.'
+            error: 'Use /auth/verify-registry, /auth/login-password, /auth/setup-account, or /auth/google.'
         });
     } catch (err) {
         console.error('  ❌ Login error:', err.message);
@@ -1167,7 +1394,8 @@ async function startServer() {
   ║  Port    : ${String(PORT).padEnd(37)}║
   ║  DB      : MySQL 8                              ║
   ║  Storage : ${(b2.isB2Configured() ? 'Backblaze B2 (Tree)' : 'Local Disk Fallback').padEnd(37)}║
-  ║  OTP     : ${(otpService.isBrevoConfigured() ? 'Brevo Gmail OTP' : 'Unconfigured').padEnd(37)}║
+  ║  Google  : ${(firebaseAuth.isFirebaseAuthConfigured() ? 'Firebase Auth' : 'Unconfigured').padEnd(37)}║
+  ║  Reset   : ${(gmail.isGmailApiConfigured() ? 'Google Gmail API' : 'Unconfigured').padEnd(37)}║
   ║  Public  : ${(PUBLIC_URL || 'Auto-detected from request').padEnd(37)}║
   ╚══════════════════════════════════════════════════╝
 `);

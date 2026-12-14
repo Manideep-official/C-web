@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
     name VARCHAR(255) NOT NULL,
     email VARCHAR(255) NOT NULL,
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    firebase_uid VARCHAR(128) NULL UNIQUE,
+    password_hash TEXT NULL,
     roll_number VARCHAR(64) NOT NULL,
     faculty_id VARCHAR(64) NULL,
     role ENUM('STUDENT', 'FACULTY', 'ADMIN') NOT NULL,
@@ -32,6 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
     INDEX idx_users_roll_number (roll_number),
     INDEX idx_users_faculty_id (faculty_id),
+    INDEX idx_users_firebase_uid (firebase_uid),
     INDEX idx_users_role (role),
     INDEX idx_users_year (year)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

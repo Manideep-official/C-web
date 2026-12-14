@@ -98,6 +98,12 @@ async function applyIdempotentMigrations(conn) {
     if (!(await columnExists(conn, 'users', 'email_verified'))) {
         await conn.query(`ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE AFTER email`);
     }
+    if (!(await columnExists(conn, 'users', 'firebase_uid'))) {
+        await conn.query(`ALTER TABLE users ADD COLUMN firebase_uid VARCHAR(128) NULL UNIQUE AFTER email_verified`);
+    }
+    if (!(await columnExists(conn, 'users', 'password_hash'))) {
+        await conn.query(`ALTER TABLE users ADD COLUMN password_hash TEXT NULL AFTER firebase_uid`);
+    }
     if (!(await columnExists(conn, 'users', 'faculty_id'))) {
         await conn.query(`ALTER TABLE users ADD COLUMN faculty_id VARCHAR(64) NULL AFTER roll_number`);
     }
@@ -106,6 +112,9 @@ async function applyIdempotentMigrations(conn) {
     }
     if (!(await indexExists(conn, 'users', 'idx_users_faculty_id'))) {
         await conn.query(`CREATE INDEX idx_users_faculty_id ON users (faculty_id)`);
+    }
+    if (!(await indexExists(conn, 'users', 'idx_users_firebase_uid'))) {
+        await conn.query(`CREATE INDEX idx_users_firebase_uid ON users (firebase_uid)`);
     }
     await conn.query(
         `UPDATE users SET role = 'ADMIN' WHERE roll_number = 'ADMIN' AND role = 'FACULTY'`
@@ -248,6 +257,11 @@ async function getUserById(id, conn = pool) {
     return mapUserRow(rows[0]);
 }
 
+async function getUserRawById(id, conn = pool) {
+    const [rows] = await conn.execute('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+    return rows[0] || null;
+}
+
 async function getUserByRoll(rollNumber, conn = pool) {
     const [rows] = await conn.execute(
         'SELECT * FROM users WHERE UPPER(roll_number) = UPPER(?) AND role = ? LIMIT 1',
@@ -256,12 +270,60 @@ async function getUserByRoll(rollNumber, conn = pool) {
     return mapUserRow(rows[0]);
 }
 
+async function getUserRawByRoll(rollNumber, conn = pool) {
+    const [rows] = await conn.execute(
+        'SELECT * FROM users WHERE UPPER(roll_number) = UPPER(?) AND role = ? LIMIT 1',
+        [rollNumber, 'STUDENT']
+    );
+    return rows[0] || null;
+}
+
 async function getUserByFacultyId(facultyId, conn = pool) {
     const [rows] = await conn.execute(
         'SELECT * FROM users WHERE UPPER(faculty_id) = UPPER(?) AND role = ? LIMIT 1',
         [facultyId, 'FACULTY']
     );
     return mapUserRow(rows[0]);
+}
+
+async function getUserRawByFacultyId(facultyId, conn = pool) {
+    const [rows] = await conn.execute(
+        'SELECT * FROM users WHERE UPPER(faculty_id) = UPPER(?) AND role = ? LIMIT 1',
+        [facultyId, 'FACULTY']
+    );
+    return rows[0] || null;
+}
+
+async function getUserByFirebaseOrEmail(firebaseUid, email, conn = pool) {
+    if (firebaseUid) {
+        const [byUid] = await conn.execute('SELECT * FROM users WHERE firebase_uid = ? LIMIT 1', [firebaseUid]);
+        if (byUid[0]) return mapUserRow(byUid[0]);
+    }
+    if (email) {
+        const [byEmail] = await conn.execute(
+            'SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND email_verified = TRUE LIMIT 1',
+            [email]
+        );
+        if (byEmail[0]) return mapUserRow(byEmail[0]);
+    }
+    return null;
+}
+
+async function getUserByVerifiedEmail(email, conn = pool) {
+    const [rows] = await conn.execute(
+        'SELECT * FROM users WHERE LOWER(email) = LOWER(?) AND email_verified = TRUE LIMIT 1',
+        [email]
+    );
+    return rows[0] || null;
+}
+
+async function isFirebaseUidClaimedByOtherUser(firebaseUid, excludeUserId) {
+    if (!firebaseUid) return false;
+    const [rows] = await conn.execute(
+        'SELECT id FROM users WHERE firebase_uid = ? AND id <> ? LIMIT 1',
+        [firebaseUid, excludeUserId || '']
+    );
+    return rows.length > 0;
 }
 
 async function isEmailClaimedByOtherUser(email, excludeUserId) {
@@ -275,14 +337,16 @@ async function isEmailClaimedByOtherUser(email, excludeUserId) {
 async function createUser(user, conn = pool) {
     await conn.execute(
         `INSERT INTO users (
-            id, name, email, email_verified, roll_number, faculty_id,
-            role, mobile, department, designation, year, branch, bio
+            id, name, email, email_verified, firebase_uid, password_hash,
+            roll_number, faculty_id, role, mobile, department, designation, year, branch, bio
         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            name = VALUES(name),
            email = IF(VALUES(email) <> '', VALUES(email), email),
            email_verified = IF(VALUES(email_verified) = TRUE, TRUE, email_verified),
+           firebase_uid = COALESCE(VALUES(firebase_uid), firebase_uid),
+           password_hash = COALESCE(VALUES(password_hash), password_hash),
            faculty_id = COALESCE(VALUES(faculty_id), faculty_id),
            department = IF(VALUES(department) <> '', VALUES(department), department),
            designation = IF(VALUES(designation) <> '', VALUES(designation), designation),
@@ -295,6 +359,8 @@ async function createUser(user, conn = pool) {
             user.name,
             user.email || '',
             Boolean(user.emailVerified),
+            user.firebaseUid || null,
+            user.passwordHash || null,
             user.rollNumber || user.facultyId || user.id.toUpperCase(),
             user.facultyId || null,
             user.role,
@@ -307,6 +373,38 @@ async function createUser(user, conn = pool) {
         ]
     );
     return getUserById(user.id, conn);
+}
+
+async function setUserPasswordAndGoogle(userId, { passwordHash, firebaseUid, email, emailVerified }) {
+    const sets = ['updated_at = CURRENT_TIMESTAMP(3)'];
+    const values = [];
+    if (passwordHash) {
+        sets.push('password_hash = ?');
+        values.push(passwordHash);
+    }
+    if (firebaseUid) {
+        sets.push('firebase_uid = ?');
+        values.push(firebaseUid);
+    }
+    if (email) {
+        sets.push('email = ?');
+        values.push(email.toLowerCase());
+    }
+    if (emailVerified !== undefined) {
+        sets.push('email_verified = ?');
+        values.push(Boolean(emailVerified));
+    }
+    values.push(userId);
+    await pool.execute(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, values);
+    return getUserById(userId);
+}
+
+async function updateAdminSecretHash(email, secretHash) {
+    await pool.execute(
+        `UPDATE valid_accounts SET secret_hash = ?, updated_at = CURRENT_TIMESTAMP(3)
+         WHERE account_type = 'ADMIN' AND LOWER(email) = LOWER(?)`,
+        [secretHash, email]
+    );
 }
 
 const ALLOWED_USER_FIELDS = ['name', 'email', 'mobile', 'department', 'designation', 'year', 'branch', 'bio'];
@@ -783,10 +881,18 @@ module.exports = {
     mapUserRow,
     mapCertificateRow,
     getUserById,
+    getUserRawById,
     getUserByRoll,
+    getUserRawByRoll,
     getUserByFacultyId,
+    getUserRawByFacultyId,
+    getUserByFirebaseOrEmail,
+    getUserByVerifiedEmail,
     isEmailClaimedByOtherUser,
+    isFirebaseUidClaimedByOtherUser,
     createUser,
+    setUserPasswordAndGoogle,
+    updateAdminSecretHash,
     updateUserProfile,
     getUsersForRequester,
     getCertificates,
