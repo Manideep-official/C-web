@@ -35,6 +35,7 @@ function signToken(user) {
             sub: user.id,
             role: user.role,
             rollNumber: user.rollNumber,
+            facultyId: user.facultyId || undefined,
             email: user.email
         },
         getJwtSecret(),
@@ -67,9 +68,16 @@ function requireAuth(req, res, next) {
     }
 }
 
-function requireFaculty(req, res, next) {
-    if (!req.user || req.user.role !== 'FACULTY') {
-        return res.status(403).json({ error: 'Faculty/Admin privileges required.' });
+function requireAdmin(req, res, next) {
+    if (!req.user || req.user.role !== 'ADMIN') {
+        return res.status(403).json({ error: 'Administrator privileges required.' });
+    }
+    return next();
+}
+
+function requireAdminOrFaculty(req, res, next) {
+    if (!req.user || (req.user.role !== 'ADMIN' && req.user.role !== 'FACULTY')) {
+        return res.status(403).json({ error: 'Faculty or Admin privileges required.' });
     }
     return next();
 }
@@ -93,6 +101,7 @@ module.exports = {
     signToken,
     verifyToken,
     requireAuth,
-    requireFaculty,
+    requireAdmin,
+    requireAdminOrFaculty,
     socketAuthMiddleware
 };

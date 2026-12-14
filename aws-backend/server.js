@@ -1,5 +1,5 @@
 // ============================================================
-//  C-web Backend Server — MySQL 8 + Backblaze B2 + JWT
+//  C-web Backend Server — MySQL 8 + Backblaze B2 + Brevo OTP
 // ============================================================
 require('dotenv').config();
 
@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const helmet = require('helmet');
 const compression = require('compression');
 const rateLimit = require('express-rate-limit');
+const archiver = require('archiver');
 const http = require('http');
 const { Server: SocketIO } = require('socket.io');
 
@@ -21,10 +22,11 @@ const {
     verifySecret,
     signToken,
     requireAuth,
-    requireFaculty,
+    requireAdmin,
     socketAuthMiddleware
 } = require('./src/auth');
 const b2 = require('./src/b2');
+const otpService = require('./src/otp');
 const { runSeed } = require('./src/seed');
 
 // ============================================================
@@ -34,6 +36,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './uploads';
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const OTP_COOLDOWN_SECONDS = Number(process.env.OTP_COOLDOWN_SECONDS) || 60;
+const OTP_TTL_SECONDS = Number(process.env.OTP_TTL_SECONDS) || 300;
 
 function getPublicBase(req) {
     if (PUBLIC_URL) return PUBLIC_URL;
@@ -50,6 +54,10 @@ function escapeHtml(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function normalizeName(str) {
+    return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function parseCorsOrigin() {
@@ -101,13 +109,13 @@ app.use(rateLimit({
     handler: (req, res) => res.status(429).json({ error: 'Too many requests, please wait a moment.' })
 }));
 
-// Strict rate limit for authentication attempts
+// Strict rate limit for authentication & OTP endpoints
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 30,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
-    handler: (req, res) => res.status(429).json({ error: 'Too many login attempts. Please try again in 15 minutes.' })
+    handler: (req, res) => res.status(429).json({ error: 'Too many authentication attempts. Please try again in 15 minutes.' })
 });
 
 // Local fallback static uploads (used only when Backblaze B2 is not configured)
@@ -132,13 +140,16 @@ io.on('connection', async (socket) => {
     connectedClients++;
     const user = socket.user;
     socket.join(`user:${user.sub}`);
-    if (user.role === 'FACULTY') {
+    if (user.role === 'ADMIN') {
+        socket.join('role:ADMIN');
+    } else if (user.role === 'FACULTY') {
         socket.join('role:FACULTY');
     } else {
         socket.join('role:STUDENT');
     }
 
-    console.log(`  🔌 WS connected (${connectedClients} online) — ${user.rollNumber} [${user.role}]`);
+    const identityLabel = user.facultyId || user.rollNumber || user.email || user.sub;
+    console.log(`  🔌 WS connected (${connectedClients} online) — ${identityLabel} [${user.role}]`);
 
     try {
         const [users, rawCertificates] = await Promise.all([
@@ -165,15 +176,19 @@ function broadcastUserDelta(fullUser) {
         id: fullUser.id,
         name: fullUser.name,
         email: '',
+        emailVerified: Boolean(fullUser.emailVerified),
         rollNumber: fullUser.rollNumber,
+        facultyId: fullUser.facultyId || undefined,
         role: fullUser.role,
         department: fullUser.department || '',
+        designation: fullUser.designation || '',
         year: fullUser.year || 'N/A',
         branch: fullUser.branch || ''
     };
-    io.to('role:FACULTY').emit('db_delta', { users: [fullUser], certificates: [] });
+    io.to('role:ADMIN').emit('db_delta', { users: [fullUser], certificates: [] });
     io.to(`user:${fullUser.id}`).emit('db_delta', { users: [fullUser], certificates: [] });
     io.to('role:STUDENT').except(`user:${fullUser.id}`).emit('db_delta', { users: [sanitized], certificates: [] });
+    io.to('role:FACULTY').except(`user:${fullUser.id}`).emit('db_delta', { users: [sanitized], certificates: [] });
 }
 
 async function broadcastCertDelta(cert) {
@@ -189,6 +204,9 @@ function broadcastCertDeleted(certId) {
     io.emit('cert_deleted', { id: certId });
 }
 
+// ============================================================
+//  PRIVATE BACKBLAZE B2 MEDIA REDIRECT ROUTE
+// ============================================================
 app.get('/b2/*', async (req, res) => {
     try {
         const key = req.params[0];
@@ -223,6 +241,7 @@ app.get('/health', async (req, res) => {
             storage: b2.isB2Configured()
                 ? (cfg.publicUrl ? 'backblaze-b2-public' : 'backblaze-b2-private')
                 : 'local-disk',
+            otp: otpService.isBrevoConfigured() ? 'brevo' : 'unconfigured',
             uptime: Math.floor(process.uptime()),
             clients: connectedClients,
             timestamp: new Date().toISOString()
@@ -266,7 +285,7 @@ app.get('/', (req, res) => {
                     </div>
                     <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100 text-left">
                         <p class="text-xs font-bold text-blue-400 uppercase tracking-tighter mb-1">Infrastructure</p>
-                        <p class="font-mono text-sm text-blue-700">MySQL 8 • ${escapeHtml(storageMode)} • JWT Secured</p>
+                        <p class="font-mono text-sm text-blue-700">MySQL 8 • ${escapeHtml(storageMode)} • Brevo OTP • JWT</p>
                     </div>
                 </div>
                 <div class="pt-6 border-t border-slate-100 flex justify-center gap-4">
@@ -295,21 +314,21 @@ app.get('/verify/:id', async (req, res) => {
                 <head>
                     <meta charset="UTF-8">
                     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Certificate Not Found | C-web</title>
+                    <title>Record Not Found | C-web</title>
                     <script src="https://cdn.tailwindcss.com"></script>
                 </head>
                 <body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
                     <div class="bg-white p-10 rounded-3xl shadow-2xl border border-slate-200 text-center max-w-md w-full">
-                        <h1 class="text-2xl font-bold text-slate-800 mb-3">Certificate Not Found</h1>
-                        <p class="text-slate-500">The certificate ID does not exist in our records or has been removed.</p>
+                        <h1 class="text-2xl font-bold text-slate-800 mb-3">Record Not Found</h1>
+                        <p class="text-slate-500">The record ID does not exist or has been removed.</p>
                     </div>
                 </body>
                 </html>
             `);
         }
 
-        const student = (await db.getUserById(cert.studentId)) || {
-            name: 'Unknown Student',
+        const owner = (await db.getUserById(cert.studentId)) || {
+            name: 'Unknown User',
             rollNumber: 'N/A',
             department: '',
             year: ''
@@ -325,7 +344,7 @@ app.get('/verify/:id', async (req, res) => {
         const resolveUrl = (url) => {
             if (!url) return '';
             if (url.startsWith('http://') || url.startsWith('https://')) return url;
-            if (url.startsWith('/uploads/')) return `${publicBase}${url}`;
+            if (url.startsWith('/uploads/') || url.startsWith('/b2/')) return `${publicBase}${url}`;
             return '';
         };
 
@@ -339,6 +358,12 @@ app.get('/verify/:id', async (req, res) => {
                         if (att.type === 'video') {
                             return `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-black shadow-sm">
                                 <video controls class="w-full max-h-[500px]" preload="metadata"><source src="${src}" /></video>
+                            </div>`;
+                        }
+                        if (att.type === 'document') {
+                            return `<div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex items-center justify-between">
+                                <span class="text-sm font-semibold text-slate-700">${escapeHtml(att.fileName || `Document ${idx + 1}`)}</span>
+                                <a href="${src}" target="_blank" rel="noreferrer" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Open Document</a>
                             </div>`;
                         }
                         return `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 shadow-sm">
@@ -359,7 +384,7 @@ app.get('/verify/:id', async (req, res) => {
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>${escapeHtml(cert.title)} — ${escapeHtml(student.name)} | C-web</title>
+                <title>${escapeHtml(cert.title)} — ${escapeHtml(owner.name)} | C-web</title>
                 <script src="https://cdn.tailwindcss.com"></script>
             </head>
             <body class="bg-gradient-to-br from-slate-50 via-white to-indigo-50/30 min-h-screen">
@@ -373,22 +398,23 @@ app.get('/verify/:id', async (req, res) => {
                     </div>
                     <div class="bg-white rounded-3xl shadow-xl overflow-hidden border border-slate-200/80 p-6 md:p-10">
                         <div class="flex flex-wrap items-center gap-2 mb-3">
+                            <span class="text-xs font-bold uppercase tracking-wider bg-slate-900 text-white px-3 py-1 rounded-full">${escapeHtml(cert.ownerRole || 'STUDENT')}</span>
                             <span class="text-xs font-bold uppercase tracking-wider bg-indigo-50 text-indigo-600 px-3 py-1 rounded-full">${escapeHtml(cert.category)}</span>
                             <span class="text-xs font-bold uppercase tracking-wider bg-slate-100 text-slate-600 px-3 py-1 rounded-full">${escapeHtml(cert.type)}</span>
                             ${cert.achievementLevel ? `<span class="text-xs font-bold uppercase tracking-wider bg-amber-50 text-amber-700 px-3 py-1 rounded-full">${escapeHtml(cert.achievementLevel)}</span>` : ''}
                         </div>
                         <h1 class="text-2xl md:text-3xl font-extrabold text-slate-900 mb-6">${escapeHtml(cert.title)}</h1>
                         <div class="bg-slate-50 rounded-2xl p-5 border border-slate-100 mb-6">
-                            <p class="font-bold text-slate-900 text-lg">${escapeHtml(student.name)}</p>
-                            <p class="text-sm text-slate-500 font-mono">${escapeHtml(student.rollNumber)}${student.department ? ` • ${escapeHtml(student.department)}` : ''}</p>
+                            <p class="font-bold text-slate-900 text-lg">${escapeHtml(owner.name)}</p>
+                            <p class="text-sm text-slate-500 font-mono">${escapeHtml(owner.facultyId || owner.rollNumber)}${owner.department ? ` • ${escapeHtml(owner.department)}` : ''}</p>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 text-sm">
                             <div class="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                <span class="text-xs font-bold uppercase text-slate-400">Organizer</span>
+                                <span class="text-xs font-bold uppercase text-slate-400">Organizer / Venue</span>
                                 <p class="font-semibold text-slate-800 mt-1">${escapeHtml(cert.organizer || '—')}</p>
                             </div>
                             <div class="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                <span class="text-xs font-bold uppercase text-slate-400">Event Date</span>
+                                <span class="text-xs font-bold uppercase text-slate-400">Date</span>
                                 <p class="font-semibold text-slate-800 mt-1">${escapeHtml(dateDisplay)}</p>
                             </div>
                         </div>
@@ -410,11 +436,239 @@ app.get('/verify/:id', async (req, res) => {
 });
 
 // ============================================================
-//  AUTH ROUTES
+//  AUTH ROUTES (Student & Faculty 2FA via Brevo Gmail OTP, Admin Password)
 // ============================================================
+app.post('/auth/otp/request', authLimiter, async (req, res) => {
+    try {
+        const { mode, rollNumber, password, facultyId, name, email, profile } = req.body || {};
+
+        let accountType;
+        let accountKey;
+        let targetEmail = '';
+        let recipientName = '';
+        let existingUser = null;
+        let pendingProfile = profile && typeof profile === 'object' ? { ...profile } : {};
+
+        if (mode === 'FACULTY') {
+            const normalizedFacId = (facultyId || '').trim().toUpperCase();
+            const normalizedInputName = normalizeName(name);
+            if (!normalizedFacId || !normalizedInputName) {
+                return res.status(400).json({ error: 'Faculty Name and Faculty ID are required.' });
+            }
+
+            const account = await db.findValidFaculty(normalizedFacId);
+            if (!account || normalizeName(account.name) !== normalizedInputName) {
+                return res.status(401).json({
+                    error: 'Invalid Faculty Name or Faculty ID. Please check your credentials against the faculty registry.'
+                });
+            }
+
+            accountType = 'FACULTY';
+            accountKey = normalizedFacId;
+            existingUser = await db.getUserByFacultyId(normalizedFacId);
+            recipientName = existingUser?.name || account.name;
+
+            if (existingUser && existingUser.emailVerified && otpService.isValidEmail(existingUser.email)) {
+                targetEmail = existingUser.email.trim().toLowerCase();
+            } else {
+                const candidate = (email || profile?.email || account.email || '').trim().toLowerCase();
+                if (!otpService.isValidEmail(candidate)) {
+                    return res.status(400).json({ error: 'A valid Gmail address is required for OTP verification.' });
+                }
+                if (await db.isEmailClaimedByOtherUser(candidate, existingUser?.id)) {
+                    return res.status(409).json({ error: 'This Gmail address is already linked to another account.' });
+                }
+                targetEmail = candidate;
+            }
+            pendingProfile = {
+                ...pendingProfile,
+                name: account.name,
+                department: pendingProfile.department || account.department,
+                designation: pendingProfile.designation || account.designation
+            };
+        } else {
+            // STUDENT or REGISTER
+            const normalizedRoll = (rollNumber || '').trim().toUpperCase();
+            const normalizedPwd = (password || '').trim();
+            if (!normalizedRoll || !normalizedPwd) {
+                return res.status(400).json({ error: 'Roll Number and AAPAR ID are required.' });
+            }
+
+            const account = await db.findValidStudent(normalizedRoll);
+            if (!account || !verifySecret(normalizedPwd, account.secret_hash)) {
+                return res.status(401).json({
+                    error: 'Invalid Roll Number or AAPAR ID. Please check your credentials against the system registry.'
+                });
+            }
+
+            accountType = 'STUDENT';
+            accountKey = normalizedRoll;
+            existingUser = await db.getUserByRoll(normalizedRoll);
+            recipientName = pendingProfile?.name?.trim() || existingUser?.name || account.name || 'Student';
+
+            if (existingUser && existingUser.emailVerified && otpService.isValidEmail(existingUser.email)) {
+                targetEmail = existingUser.email.trim().toLowerCase();
+            } else {
+                const candidate = (email || profile?.email || account.email || '').trim().toLowerCase();
+                if (!otpService.isValidEmail(candidate)) {
+                    return res.status(400).json({ error: 'A valid Gmail address is required for OTP verification.' });
+                }
+                if (await db.isEmailClaimedByOtherUser(candidate, existingUser?.id)) {
+                    return res.status(409).json({ error: 'This Gmail address is already linked to another account.' });
+                }
+                targetEmail = candidate;
+            }
+        }
+
+        // Cooldown check per email
+        const latest = await db.getLatestOtpForEmail(targetEmail);
+        if (latest && !latest.consumed_at) {
+            const elapsedSec = (Date.now() - new Date(latest.created_at).getTime()) / 1000;
+            if (elapsedSec < OTP_COOLDOWN_SECONDS) {
+                const waitSec = Math.ceil(OTP_COOLDOWN_SECONDS - elapsedSec);
+                return res.status(429).json({
+                    error: `Please wait ${waitSec}s before requesting another OTP.`
+                });
+            }
+        }
+
+        const otp = otpService.generateNumericOtp(6);
+        const challengeId = crypto.randomUUID();
+        await db.createOtpChallenge({
+            challengeId,
+            accountType,
+            accountKey,
+            email: targetEmail,
+            otpHash: hashSecret(otp),
+            profile: pendingProfile,
+            ttlSeconds: OTP_TTL_SECONDS
+        });
+
+        const delivery = await otpService.sendOtpEmail({
+            toEmail: targetEmail,
+            recipientName,
+            otp,
+            roleLabel: accountType === 'FACULTY' ? 'Faculty' : 'Student'
+        });
+
+        return res.json({
+            challengeId,
+            maskedEmail: otpService.maskEmail(targetEmail),
+            expiresInSeconds: OTP_TTL_SECONDS,
+            ...(delivery.devOtp ? { devOtp: delivery.devOtp } : {})
+        });
+    } catch (err) {
+        console.error('  ❌ OTP request error:', err.message);
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to send OTP.' });
+    }
+});
+
+app.post('/auth/otp/verify', authLimiter, async (req, res) => {
+    try {
+        const { challengeId, otp } = req.body || {};
+        if (!challengeId || !otp) {
+            return res.status(400).json({ error: 'Challenge ID and 6-digit OTP are required.' });
+        }
+
+        const challenge = await db.getOtpChallenge(String(challengeId));
+        if (!challenge) {
+            return res.status(404).json({ error: 'OTP challenge not found. Please request a new code.' });
+        }
+        if (challenge.consumed_at) {
+            return res.status(400).json({ error: 'This OTP has already been used. Request a new one.' });
+        }
+        if (new Date(challenge.expires_at).getTime() < Date.now()) {
+            return res.status(400).json({ error: 'OTP expired. Please request a new verification code.' });
+        }
+        if (challenge.attempts >= challenge.max_attempts) {
+            return res.status(429).json({ error: 'Too many invalid OTP attempts. Request a new verification code.' });
+        }
+
+        const valid = verifySecret(String(otp).trim(), challenge.otp_hash);
+        if (!valid) {
+            await db.incrementOtpAttempt(challenge.challenge_id);
+            const remaining = Math.max(0, challenge.max_attempts - (challenge.attempts + 1));
+            return res.status(401).json({
+                error: remaining > 0
+                    ? `Invalid OTP. ${remaining} attempt(s) remaining.`
+                    : 'Invalid OTP. Maximum attempts reached; please request a new code.'
+            });
+        }
+
+        await db.consumeOtpChallenge(challenge.challenge_id);
+        const profile = typeof challenge.profile_json === 'string'
+            ? JSON.parse(challenge.profile_json)
+            : (challenge.profile_json || {});
+
+        let user;
+        if (challenge.account_type === 'FACULTY') {
+            const facId = challenge.account_key;
+            const account = await db.findValidFaculty(facId);
+            const existing = await db.getUserByFacultyId(facId);
+            if (!existing) {
+                user = await db.createUser({
+                    id: 'fac_' + facId.toLowerCase().replace(/[^a-z0-9]/g, ''),
+                    name: profile.name || account?.name || 'Faculty',
+                    email: challenge.email,
+                    emailVerified: true,
+                    rollNumber: facId,
+                    facultyId: facId,
+                    role: 'FACULTY',
+                    department: profile.department || account?.department || 'AI&ML',
+                    designation: profile.designation || account?.designation || 'Assistant Professor',
+                    year: 'N/A',
+                    mobile: profile.mobile || ''
+                });
+            } else {
+                user = await db.updateUserProfile(existing.id, {
+                    email: challenge.email,
+                    emailVerified: true,
+                    ...(profile.designation ? { designation: profile.designation } : {}),
+                    ...(profile.department ? { department: profile.department } : {}),
+                    ...(profile.mobile ? { mobile: profile.mobile } : {})
+                });
+            }
+        } else {
+            const roll = challenge.account_key;
+            const account = await db.findValidStudent(roll);
+            const existing = await db.getUserByRoll(roll);
+            if (!existing) {
+                user = await db.createUser({
+                    id: 's_' + roll.toLowerCase().replace(/[^a-z0-9]/g, ''),
+                    name: profile.name?.trim() || account?.name || 'Student',
+                    email: challenge.email,
+                    emailVerified: true,
+                    rollNumber: roll,
+                    role: 'STUDENT',
+                    department: account?.department || 'Unknown',
+                    year: profile.year || '1st',
+                    branch: profile.branch || '',
+                    mobile: profile.mobile || ''
+                });
+            } else {
+                user = await db.updateUserProfile(existing.id, {
+                    email: challenge.email,
+                    emailVerified: true,
+                    ...(profile.name ? { name: profile.name } : {}),
+                    ...(profile.branch ? { branch: profile.branch } : {}),
+                    ...(profile.year ? { year: profile.year } : {}),
+                    ...(profile.mobile ? { mobile: profile.mobile } : {})
+                });
+            }
+        }
+
+        broadcastUserDelta(user);
+        const token = signToken(user);
+        return res.json({ user, token });
+    } catch (err) {
+        console.error('  ❌ OTP verify error:', err.message);
+        return res.status(500).json({ error: 'Internal server error verifying OTP.' });
+    }
+});
+
 app.post('/auth/login', authLimiter, async (req, res) => {
     try {
-        const { mode, rollNumber, password, email, profile } = req.body || {};
+        const { mode, email, password } = req.body || {};
 
         if (mode === 'ADMIN') {
             const normalizedEmail = email?.trim().toLowerCase();
@@ -433,7 +687,8 @@ app.post('/auth/login', authLimiter, async (req, res) => {
                 id: adminId,
                 name: account.name || 'Administrator',
                 email: normalizedEmail,
-                role: 'FACULTY',
+                emailVerified: true,
+                role: 'ADMIN',
                 rollNumber: 'ADMIN',
                 department: 'ADMIN',
                 year: 'N/A',
@@ -443,46 +698,9 @@ app.post('/auth/login', authLimiter, async (req, res) => {
             return res.json({ user: adminUser, token });
         }
 
-        const normalizedRoll = rollNumber?.trim().toUpperCase();
-        const normalizedPwd = password?.trim();
-        if (!normalizedRoll || !normalizedPwd) {
-            return res.status(400).json({ error: 'Roll Number and AAPAR ID are required.' });
-        }
-
-        const account = await db.findValidStudent(normalizedRoll);
-        if (!account || !verifySecret(normalizedPwd, account.secret_hash)) {
-            return res.status(401).json({
-                error: 'Invalid Roll Number or AAPAR ID. Please check your credentials against the system registry.'
-            });
-        }
-
-        let user = await db.getUserByRoll(normalizedRoll);
-        if (!user) {
-            user = await db.createUser({
-                id: 's_' + normalizedRoll.toLowerCase().replace(/[^a-z0-9]/g, ''),
-                name: profile?.name?.trim() || account.name || 'Student',
-                email: profile?.email?.trim() || account.email || `${normalizedRoll.toLowerCase()}@college.edu`,
-                role: 'STUDENT',
-                rollNumber: normalizedRoll,
-                department: account.department || 'Unknown',
-                year: profile?.year || '1st',
-                branch: profile?.branch || '',
-                mobile: profile?.mobile || ''
-            });
-            broadcastUserDelta(user);
-        } else if (mode === 'REGISTER' && profile) {
-            user = await db.updateUserProfile(user.id, {
-                name: profile.name || user.name,
-                email: profile.email || user.email,
-                branch: profile.branch || user.branch,
-                year: profile.year || user.year,
-                mobile: profile.mobile || user.mobile
-            });
-            broadcastUserDelta(user);
-        }
-
-        const token = signToken(user);
-        return res.json({ user, token });
+        return res.status(400).json({
+            error: 'Student and Faculty logins require Gmail OTP verification via /auth/otp/request and /auth/otp/verify.'
+        });
     } catch (err) {
         console.error('  ❌ Login error:', err.message);
         return res.status(500).json({ error: 'Internal server error during authentication.' });
@@ -527,9 +745,10 @@ app.get('/users', requireAuth, async (req, res) => {
 
 app.patch('/users/me', requireAuth, async (req, res) => {
     try {
-        const { name, email, mobile, department, year, branch, bio } = req.body || {};
+        const { name, mobile, department, designation, year, branch, bio } = req.body || {};
+        // Note: email is not directly overwritten without OTP verification unless email matches current
         const updated = await db.updateUserProfile(req.user.sub, {
-            name, email, mobile, department, year, branch, bio
+            name, mobile, department, designation, year, branch, bio
         });
         if (!updated) return res.status(404).json({ error: 'User not found.' });
         broadcastUserDelta(updated);
@@ -539,11 +758,11 @@ app.patch('/users/me', requireAuth, async (req, res) => {
     }
 });
 
-app.patch('/users/:id', requireAuth, requireFaculty, async (req, res) => {
+app.patch('/users/:id', requireAuth, requireAdmin, async (req, res) => {
     try {
-        const { name, email, mobile, department, year, branch, bio } = req.body || {};
+        const { name, email, mobile, department, designation, year, branch, bio } = req.body || {};
         const updated = await db.updateUserProfile(req.params.id, {
-            name, email, mobile, department, year, branch, bio
+            name, email, mobile, department, designation, year, branch, bio
         });
         if (!updated) return res.status(404).json({ error: 'User not found.' });
         broadcastUserDelta(updated);
@@ -554,13 +773,15 @@ app.patch('/users/:id', requireAuth, requireFaculty, async (req, res) => {
 });
 
 // ============================================================
-//  CERTIFICATE ROUTES (Strict Per-User Ownership & RBAC)
+//  CERTIFICATE / ACTIVITY ROUTES (Strict Per-User Ownership & RBAC)
 // ============================================================
 app.get('/certificates', requireAuth, async (req, res) => {
     try {
-        const { studentId } = req.query;
+        const { studentId, ownerRole, category } = req.query;
         const rawCertificates = await db.getCertificates({
-            studentId: studentId ? String(studentId) : undefined
+            studentId: studentId ? String(studentId) : undefined,
+            ownerRole: ownerRole ? String(ownerRole).toUpperCase() : undefined,
+            categorySlug: category ? String(category) : undefined
         });
         const certificates = await b2.signCertificateList(rawCertificates);
         return res.json({ certificates });
@@ -573,16 +794,22 @@ app.post('/certificates', requireAuth, async (req, res) => {
     try {
         const body = req.body || {};
         if (!body.title || !body.category || !body.type || !body.fromDate || !body.toDate) {
-            return res.status(400).json({ error: 'Missing required certificate fields.' });
+            return res.status(400).json({ error: 'Missing required fields (title, category, type, fromDate, toDate).' });
         }
 
-        const isFaculty = req.user.role === 'FACULTY';
-        const targetStudentId = isFaculty && body.studentId ? body.studentId : req.user.sub;
+        const isAdmin = req.user.role === 'ADMIN';
+        const targetUserId = isAdmin && body.studentId ? body.studentId : req.user.sub;
 
-        const targetUser = await db.getUserById(targetStudentId);
+        const targetUser = await db.getUserById(targetUserId);
         if (!targetUser) {
-            return res.status(404).json({ error: 'Student account not found.' });
+            return res.status(404).json({ error: 'User account not found.' });
         }
+        if (targetUser.role === 'ADMIN') {
+            return res.status(400).json({ error: 'Certificates/activities must belong to a Student or Faculty user.' });
+        }
+
+        const ownerRole = targetUser.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
+        const categorySlug = db.slugifyCategory(body.categorySlug || body.type || body.category);
 
         const certId = body.id && typeof body.id === 'string'
             ? body.id
@@ -591,10 +818,12 @@ app.post('/certificates', requireAuth, async (req, res) => {
         const createdRaw = await db.createCertificateWithAttachments(
             {
                 id: certId,
-                studentId: targetStudentId,
+                studentId: targetUserId,
+                ownerRole,
                 title: String(body.title).trim(),
                 organizer: body.organizer || '',
                 category: body.category,
+                categorySlug,
                 type: body.type,
                 achievementLevel: body.achievementLevel || '',
                 referenceLink: body.referenceLink || '',
@@ -602,33 +831,33 @@ app.post('/certificates', requireAuth, async (req, res) => {
                 fromDate: body.fromDate,
                 toDate: body.toDate,
                 description: body.description || '',
+                extraFields: body.extraFields || null,
                 uploadDate: body.uploadDate || new Date().toISOString(),
-                verified: isFaculty ? Boolean(body.verified) : false
+                verified: isAdmin ? Boolean(body.verified) : false
             },
             Array.isArray(body.attachments) ? body.attachments : []
         );
-
         const created = await b2.signCertificateAttachments(createdRaw);
 
         await broadcastCertDelta(createdRaw);
         return res.status(201).json({ certificate: created });
     } catch (err) {
         if (err.code === 'ER_DUP_ENTRY') {
-            return res.status(409).json({ error: 'A certificate with this ID already exists.' });
+            return res.status(409).json({ error: 'A record with this ID already exists.' });
         }
         console.error('  ❌ Create certificate error:', err.message);
-        return res.status(500).json({ error: 'Failed to create certificate.' });
+        return res.status(500).json({ error: 'Failed to create record.' });
     }
 });
 
 app.patch('/certificates/:id', requireAuth, async (req, res) => {
     try {
         const existing = await db.getCertificateById(req.params.id);
-        if (!existing) return res.status(404).json({ error: 'Certificate not found.' });
+        if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
-        const isFaculty = req.user.role === 'FACULTY';
-        if (!isFaculty && existing.studentId !== req.user.sub) {
-            return res.status(403).json({ error: 'You can only edit your own certificates.' });
+        const isAdmin = req.user.role === 'ADMIN';
+        if (!isAdmin && existing.studentId !== req.user.sub) {
+            return res.status(403).json({ error: 'You can only edit your own records.' });
         }
 
         const body = req.body || {};
@@ -636,6 +865,7 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
             title: body.title,
             organizer: body.organizer,
             category: body.category,
+            categorySlug: body.categorySlug || (body.type || body.category ? db.slugifyCategory(body.type || body.category) : undefined),
             type: body.type,
             achievementLevel: body.achievementLevel,
             referenceLink: body.referenceLink,
@@ -643,7 +873,8 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
             fromDate: body.fromDate,
             toDate: body.toDate,
             description: body.description,
-            verified: isFaculty ? body.verified : existing.verified
+            extraFields: body.extraFields,
+            verified: isAdmin ? body.verified : existing.verified
         };
 
         const updatedRaw = await db.updateCertificateWithAttachments(
@@ -656,56 +887,62 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
         return res.json({ certificate: updated });
     } catch (err) {
         console.error('  ❌ Update certificate error:', err.message);
-        return res.status(500).json({ error: 'Failed to update certificate.' });
+        return res.status(500).json({ error: 'Failed to update record.' });
     }
 });
 
-app.patch('/certificates/:id/verify', requireAuth, requireFaculty, async (req, res) => {
+app.patch('/certificates/:id/verify', requireAuth, requireAdmin, async (req, res) => {
     try {
         const { verified } = req.body || {};
         if (typeof verified !== 'boolean') {
             return res.status(400).json({ error: '`verified` boolean is required.' });
         }
         const updatedRaw = await db.verifyCertificate(req.params.id, verified, req.user.sub);
-        if (!updatedRaw) return res.status(404).json({ error: 'Certificate not found.' });
+        if (!updatedRaw) return res.status(404).json({ error: 'Record not found.' });
         const updated = await b2.signCertificateAttachments(updatedRaw);
         await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
-        return res.status(500).json({ error: 'Failed to verify certificate.' });
+        return res.status(500).json({ error: 'Failed to verify record.' });
     }
 });
 
 app.delete('/certificates/:id', requireAuth, async (req, res) => {
     try {
         const existing = await db.getCertificateById(req.params.id);
-        if (!existing) return res.status(404).json({ error: 'Certificate not found.' });
+        if (!existing) return res.status(404).json({ error: 'Record not found.' });
 
-        const isFaculty = req.user.role === 'FACULTY';
-        if (!isFaculty && existing.studentId !== req.user.sub) {
-            return res.status(403).json({ error: 'You can only delete your own certificates.' });
+        const isAdmin = req.user.role === 'ADMIN';
+        if (!isAdmin && existing.studentId !== req.user.sub) {
+            return res.status(403).json({ error: 'You can only delete your own records.' });
         }
 
         await db.softDeleteCertificate(req.params.id);
         broadcastCertDeleted(req.params.id);
         return res.json({ deleted: true, id: req.params.id });
     } catch (err) {
-        return res.status(500).json({ error: 'Failed to delete certificate.' });
+        return res.status(500).json({ error: 'Failed to delete record.' });
     }
 });
 
 // ============================================================
-//  BACKBLAZE B2 PRESIGNED UPLOAD + FALLBACK UPLOAD
+//  BACKBLAZE B2 PRESIGNED UPLOAD + FALLBACK UPLOAD (Tree: role/category/user)
 // ============================================================
 app.post('/uploads/presign', requireAuth, async (req, res) => {
     try {
-        const { contentType, size, fileName } = req.body || {};
+        const { contentType, size, fileName, category } = req.body || {};
         if (!b2.isB2Configured()) {
-            b2.validateUploadMeta(contentType, size);
+            b2.validateUploadMeta(contentType, size, fileName);
             return res.json({ mode: 'proxy', uploadUrl: '/upload' });
         }
 
+        const ownerRole = req.user.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
+        const userFolder = req.user.facultyId || req.user.rollNumber || req.user.sub;
+
         const presigned = await b2.createPresignedUpload({
+            ownerRole,
+            category: category || 'general',
+            userFolder,
             userId: req.user.sub,
             contentType,
             sizeBytes: size,
@@ -725,10 +962,16 @@ const upload = multer({
 app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-        const { ext } = b2.validateUploadMeta(req.file.mimetype, req.file.size);
+        const { ext } = b2.validateUploadMeta(req.file.mimetype, req.file.size, req.file.originalname);
+        const category = req.body?.category || req.query?.category || 'general';
+        const ownerRole = req.user.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
+        const userFolder = req.user.facultyId || req.user.rollNumber || req.user.sub;
 
         if (b2.isB2Configured()) {
             const uploaded = await b2.uploadBufferToB2({
+                ownerRole,
+                category,
+                userFolder,
                 userId: req.user.sub,
                 buffer: req.file.buffer,
                 contentType: req.file.mimetype,
@@ -752,9 +995,72 @@ app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 });
 
 // ============================================================
-//  FACULTY / ADMIN BULK IMPORT & ACCOUNT SEEDING
+//  ADMIN BULK ZIP DOWNLOAD, BULK IMPORT & REGISTRY MANAGEMENT
 // ============================================================
-app.post('/admin/bulk-import', requireAuth, requireFaculty, async (req, res) => {
+app.get('/admin/bulk-download', requireAuth, requireAdmin, async (req, res) => {
+    try {
+        const roleParam = req.query.role ? String(req.query.role).toUpperCase() : 'ALL';
+        const ownerRole = roleParam === 'STUDENT' || roleParam === 'FACULTY' ? roleParam : undefined;
+        const categorySlug = req.query.category ? String(req.query.category) : undefined;
+        const userId = req.query.userId ? String(req.query.userId) : undefined;
+        const verifiedParam = req.query.verified;
+        const verified = verifiedParam === 'true' ? true : verifiedParam === 'false' ? false : undefined;
+
+        const rows = await db.queryAttachmentsForBulkDownload({ ownerRole, categorySlug, userId, verified });
+        if (rows.length === 0) {
+            return res.status(404).json({ error: 'No matching attachments found for the selected filter.' });
+        }
+
+        const zipLabel = [
+            ownerRole ? ownerRole.toLowerCase() : 'all',
+            categorySlug && categorySlug !== 'all' ? db.slugifyCategory(categorySlug) : 'all-categories'
+        ].join('-');
+
+        res.setHeader('Content-Type', 'application/zip');
+        res.setHeader('Content-Disposition', `attachment; filename="c-web-${zipLabel}.zip"`);
+
+        const archive = archiver('zip', { zlib: { level: 6 } });
+        archive.on('error', (err) => {
+            console.error('  ❌ ZIP archive error:', err.message);
+            if (!res.headersSent) res.status(500).end();
+            else res.end();
+        });
+        archive.pipe(res);
+
+        for (const row of rows) {
+            const roleDir = row.owner_role === 'FACULTY' ? 'faculty' : 'student';
+            const catDir = row.category_slug || 'general';
+            const ownerCode = b2.slugifySegment(row.faculty_id || row.roll_number, 'user');
+            const ownerName = b2.slugifySegment(row.owner_name, 'member');
+            const ext = path.extname(row.object_key || row.file_name || row.url || '') || '.bin';
+            const safeTitle = b2.slugifySegment(row.certificate_title, 'record').slice(0, 40);
+            const zipEntryPath = `${roleDir}/${catDir}/${ownerCode}_${ownerName}/${safeTitle}_${row.attachment_id}${ext}`;
+
+            try {
+                if (row.object_key && b2.isB2Configured()) {
+                    const stream = await b2.getB2ObjectStream(row.object_key);
+                    if (stream) {
+                        archive.append(stream, { name: zipEntryPath });
+                    }
+                } else if (row.url && row.url.startsWith('/uploads/')) {
+                    const localPath = path.join(path.resolve(UPLOAD_DIR), path.basename(row.url));
+                    if (fs.existsSync(localPath)) {
+                        archive.file(localPath, { name: zipEntryPath });
+                    }
+                }
+            } catch (fileErr) {
+                console.warn(`  ⚠️ Skipping missing object ${row.object_key || row.url}:`, fileErr.message);
+            }
+        }
+
+        await archive.finalize();
+    } catch (err) {
+        console.error('  ❌ Bulk download error:', err.message);
+        if (!res.headersSent) res.status(500).json({ error: 'Bulk download failed.' });
+    }
+});
+
+app.post('/admin/bulk-import', requireAuth, requireAdmin, async (req, res) => {
     try {
         const { users = [], certificates = [] } = req.body || {};
         const importedUsers = [];
@@ -762,15 +1068,18 @@ app.post('/admin/bulk-import', requireAuth, requireFaculty, async (req, res) => 
         const knownUserIds = new Set();
 
         for (const u of users) {
-            if (!u?.id || !u?.rollNumber) continue;
+            if (!u?.id || (!u?.rollNumber && !u?.facultyId)) continue;
+            const role = u.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
             const savedUser = await db.createUser({
                 id: u.id,
-                name: u.name || 'Student',
-                email: u.email || `${u.rollNumber.toLowerCase()}@college.edu`,
-                rollNumber: u.rollNumber.toUpperCase(),
-                role: 'STUDENT',
+                name: u.name || (role === 'FACULTY' ? 'Faculty' : 'Student'),
+                email: u.email || `${(u.facultyId || u.rollNumber).toLowerCase()}@college.edu`,
+                rollNumber: (u.rollNumber || u.facultyId).toUpperCase(),
+                facultyId: role === 'FACULTY' ? (u.facultyId || u.rollNumber).toUpperCase() : null,
+                role,
                 department: u.department || 'General',
-                year: u.year || '1st',
+                designation: u.designation || '',
+                year: role === 'FACULTY' ? 'N/A' : (u.year || '1st'),
                 branch: u.branch || '',
                 mobile: u.mobile || ''
             });
@@ -781,13 +1090,11 @@ app.post('/admin/bulk-import', requireAuth, requireFaculty, async (req, res) => 
 
         for (const c of certificates) {
             if (!c?.id || !c?.studentId || !c?.title) continue;
-            if (!knownUserIds.has(c.studentId)) {
-                const exists = await db.getUserById(c.studentId);
-                if (!exists) continue;
-                knownUserIds.add(c.studentId);
-            }
+            let owner = await db.getUserById(c.studentId);
+            if (!owner && !knownUserIds.has(c.studentId)) continue;
+            const ownerRole = owner?.role === 'FACULTY' || c.ownerRole === 'FACULTY' ? 'FACULTY' : 'STUDENT';
             const savedRaw = await db.createCertificateWithAttachments(
-                { ...c, verified: true },
+                { ...c, ownerRole, verified: true },
                 Array.isArray(c.attachments) ? c.attachments : []
             );
             const savedCert = await b2.signCertificateAttachments(savedRaw);
@@ -802,7 +1109,7 @@ app.post('/admin/bulk-import', requireAuth, requireFaculty, async (req, res) => 
     }
 });
 
-app.post('/admin/accounts/import', requireAuth, requireFaculty, async (req, res) => {
+app.post('/admin/accounts/import', requireAuth, requireAdmin, async (req, res) => {
     try {
         const { accounts } = req.body || {};
         if (!Array.isArray(accounts) || accounts.length === 0) {
@@ -810,7 +1117,17 @@ app.post('/admin/accounts/import', requireAuth, requireFaculty, async (req, res)
         }
         let upserted = 0;
         for (const acc of accounts) {
-            if (acc.rollNumber && acc.aaparId) {
+            if (acc.facultyId && acc.name) {
+                await db.upsertValidFacultyAccount({
+                    facultyId: acc.facultyId.trim().toUpperCase(),
+                    name: acc.name.trim(),
+                    email: acc.email ? acc.email.trim().toLowerCase() : null,
+                    department: acc.department || '',
+                    designation: acc.designation || '',
+                    secretHash: acc.password ? hashSecret(acc.password) : ''
+                });
+                upserted++;
+            } else if (acc.rollNumber && acc.aaparId) {
                 await db.upsertValidStudentAccount({
                     rollNumber: acc.rollNumber.trim().toUpperCase(),
                     email: acc.email ? acc.email.trim().toLowerCase() : null,
@@ -849,7 +1166,8 @@ async function startServer() {
   ╠══════════════════════════════════════════════════╣
   ║  Port    : ${String(PORT).padEnd(37)}║
   ║  DB      : MySQL 8                              ║
-  ║  Storage : ${(b2.isB2Configured() ? 'Backblaze B2 (Presigned)' : 'Local Disk Fallback').padEnd(37)}║
+  ║  Storage : ${(b2.isB2Configured() ? 'Backblaze B2 (Tree)' : 'Local Disk Fallback').padEnd(37)}║
+  ║  OTP     : ${(otpService.isBrevoConfigured() ? 'Brevo Gmail OTP' : 'Unconfigured').padEnd(37)}║
   ║  Public  : ${(PUBLIC_URL || 'Auto-detected from request').padEnd(37)}║
   ╚══════════════════════════════════════════════════╝
 `);

@@ -1,13 +1,13 @@
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const { pool, initSchema, toMysqlDate } = require('./db');
+const { pool, initSchema, toMysqlDate, slugifyCategory } = require('./db');
 const { hashSecret } = require('./auth');
 
 const DATA_DIR = process.env.DATA_DIR || './data';
 const BANNED_IDS = new Set(['f1', 's1', 's2', 's3', '3fy34O3VW5hJb2DnwnKaYw2GJqz1']);
 
-async function seedValidAccounts() {
+async function seedValidStudentsAndAdmins() {
     const validPath = path.join(DATA_DIR, 'valid_students.json');
     if (!fs.existsSync(validPath)) {
         console.log('  ℹ️  No valid_students.json found at', path.resolve(validPath));
@@ -70,7 +70,76 @@ async function seedValidAccounts() {
     }
 
     if (inserted > 0) {
-        console.log(`  ✅ Seeded ${inserted} account(s) from valid_students.json into MySQL.`);
+        console.log(`  ✅ Seeded ${inserted} student/admin account(s) from valid_students.json into MySQL.`);
+    }
+    return { inserted };
+}
+
+async function seedValidFaculty() {
+    const facultyPath = path.join(DATA_DIR, 'faculty_auth.json');
+    if (!fs.existsSync(facultyPath)) {
+        console.log('  ℹ️  No faculty_auth.json found at', path.resolve(facultyPath));
+        return { inserted: 0 };
+    }
+
+    const raw = await fs.promises.readFile(facultyPath, 'utf8');
+    const records = JSON.parse(raw);
+    if (!Array.isArray(records) || records.length === 0) return { inserted: 0 };
+
+    const [existingFac] = await pool.execute(
+        'SELECT UPPER(faculty_id) AS fid FROM valid_accounts WHERE faculty_id IS NOT NULL'
+    );
+    const facSet = new Set(existingFac.map(r => r.fid));
+
+    const conn = await pool.getConnection();
+    let inserted = 0;
+
+    try {
+        await conn.beginTransaction();
+        for (const item of records) {
+            const facId = (item.facultyId || item.faculty_id || '').trim().toUpperCase();
+            const name = (item.name || '').trim();
+            if (!facId || !name) continue;
+            if (facSet.has(facId)) {
+                await conn.execute(
+                    `UPDATE valid_accounts
+                     SET name = ?, department = ?, designation = ?, email = COALESCE(?, email), updated_at = CURRENT_TIMESTAMP(3)
+                     WHERE account_type = 'FACULTY' AND UPPER(faculty_id) = ?`,
+                    [
+                        name,
+                        item.department || '',
+                        item.designation || '',
+                        item.email ? item.email.trim().toLowerCase() : null,
+                        facId
+                    ]
+                );
+                continue;
+            }
+            await conn.execute(
+                `INSERT IGNORE INTO valid_accounts (account_type, faculty_id, email, secret_hash, name, department, designation)
+                 VALUES ('FACULTY', ?, ?, ?, ?, ?, ?)`,
+                [
+                    facId,
+                    item.email ? item.email.trim().toLowerCase() : null,
+                    item.password ? hashSecret(String(item.password).trim()) : '',
+                    name,
+                    item.department || '',
+                    item.designation || ''
+                ]
+            );
+            facSet.add(facId);
+            inserted++;
+        }
+        await conn.commit();
+    } catch (err) {
+        await conn.rollback();
+        throw err;
+    } finally {
+        conn.release();
+    }
+
+    if (inserted > 0) {
+        console.log(`  ✅ Seeded ${inserted} faculty account(s) from faculty_auth.json into MySQL.`);
     }
     return { inserted };
 }
@@ -104,6 +173,12 @@ async function migrateLegacyDbJson() {
         await conn.beginTransaction();
         for (const u of users) {
             if (!u?.id || BANNED_IDS.has(u.id)) continue;
+            const mappedRole =
+                u.rollNumber === 'ADMIN' || u.role === 'ADMIN'
+                    ? 'ADMIN'
+                    : u.role === 'FACULTY'
+                      ? 'FACULTY'
+                      : 'STUDENT';
             await conn.execute(
                 `INSERT IGNORE INTO users (id, name, email, roll_number, role, mobile, department, year, branch, bio)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -112,7 +187,7 @@ async function migrateLegacyDbJson() {
                     u.name || 'Student',
                     u.email || `${u.id}@college.edu`,
                     u.rollNumber || u.id.toUpperCase(),
-                    u.role === 'FACULTY' ? 'FACULTY' : 'STUDENT',
+                    mappedRole,
                     u.mobile || '',
                     u.department || '',
                     u.year || 'N/A',
@@ -127,7 +202,6 @@ async function migrateLegacyDbJson() {
         for (const c of certs) {
             if (!c?.id || !c?.studentId || BANNED_IDS.has(c.studentId)) continue;
             if (!insertedUserIds.has(c.studentId)) {
-                // Ensure parent user row exists before inserting certificate (FK constraint)
                 await conn.execute(
                     `INSERT IGNORE INTO users (id, name, email, roll_number, role, department, year)
                      VALUES (?, 'Student', ?, ?, 'STUDENT', 'Unknown', 'N/A')`,
@@ -136,18 +210,20 @@ async function migrateLegacyDbJson() {
                 insertedUserIds.add(c.studentId);
             }
 
+            const catSlug = slugifyCategory(c.type || c.category);
             await conn.execute(
                 `INSERT IGNORE INTO certificates (
-                    id, student_id, title, organizer, category, type,
+                    id, student_id, owner_role, title, organizer, category, category_slug, type,
                     achievement_level, reference_link, academic_year,
                     from_date, to_date, description, upload_date, verified, is_deleted
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, 'STUDENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     c.id,
                     c.studentId,
                     c.title || 'Untitled',
                     c.organizer || '',
                     c.category || 'Co-curricular Activities',
+                    catSlug,
                     c.type || 'Certificate',
                     c.achievementLevel || '',
                     c.referenceLink || '',
@@ -167,9 +243,9 @@ async function migrateLegacyDbJson() {
                 if (!att?.id || !att?.url) continue;
                 if (att.url.startsWith('blob:') || att.url.startsWith('idb://')) continue;
                 await conn.execute(
-                    `INSERT IGNORE INTO attachments (id, certificate_id, url, type, sort_order)
-                     VALUES (?, ?, ?, ?, ?)`,
-                    [att.id, c.id, att.url, att.type === 'video' ? 'video' : 'image', i]
+                    `INSERT IGNORE INTO attachments (id, certificate_id, owner_role, category_slug, url, type, sort_order)
+                     VALUES (?, ?, 'STUDENT', ?, ?, ?, ?)`,
+                    [att.id, c.id, catSlug, att.url, att.type === 'video' ? 'video' : 'image', i]
                 );
             }
             certCount++;
@@ -191,7 +267,8 @@ async function migrateLegacyDbJson() {
 
 async function runSeed() {
     await initSchema();
-    await seedValidAccounts();
+    await seedValidStudentsAndAdmins();
+    await seedValidFaculty();
     await migrateLegacyDbJson();
 }
 
@@ -207,4 +284,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { runSeed, seedValidAccounts, migrateLegacyDbJson };
+module.exports = { runSeed, seedValidStudentsAndAdmins, seedValidFaculty, migrateLegacyDbJson };

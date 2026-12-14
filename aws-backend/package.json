@@ -1,8 +1,8 @@
 {
   "name": "c-web-aws-backend",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "C-web Express + Socket.IO + MySQL + Backblaze B2 backend for AWS deployment",
+  "description": "C-web Express + Socket.IO + MySQL 8 + Backblaze B2 + Brevo OTP backend for AWS deployment",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"
@@ -15,6 +15,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1014.0",
     "@aws-sdk/s3-request-presigner": "^3.1014.0",
+    "archiver": "^7.0.1",
     "compression": "^1.8.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

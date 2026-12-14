@@ -12,6 +12,7 @@ const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 25) * 1024 * 1024
 const PRESIGN_GET_EXPIRES_SECONDS = Number(process.env.B2_GET_EXPIRES_SECONDS) || 7200;
 
 const ALLOWED_MIME_TYPES = new Map([
+    // Images
     ['image/jpeg', '.jpg'],
     ['image/jpg', '.jpg'],
     ['image/png', '.png'],
@@ -19,10 +20,17 @@ const ALLOWED_MIME_TYPES = new Map([
     ['image/gif', '.gif'],
     ['image/heic', '.heic'],
     ['image/heif', '.heif'],
+    // Videos
     ['video/mp4', '.mp4'],
     ['video/quicktime', '.mov'],
     ['video/webm', '.webm'],
-    ['video/3gpp', '.3gp']
+    ['video/3gpp', '.3gp'],
+    // Documents (Faculty Activity Evidence: PDF, DOC/DOCX, XLS/XLSX)
+    ['application/pdf', '.pdf'],
+    ['application/msword', '.doc'],
+    ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.docx'],
+    ['application/vnd.ms-excel', '.xls'],
+    ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx']
 ]);
 
 function extractRegionFromEndpoint(endpoint) {
@@ -84,11 +92,24 @@ function getB2Client() {
     return { client: s3Client, config: cfg };
 }
 
-function validateUploadMeta(contentType, sizeBytes) {
-    const normalizedType = (contentType || '').toLowerCase().split(';')[0].trim();
+function inferMimeFromExtension(originalName) {
+    const ext = path.extname(originalName || '').toLowerCase();
+    for (const [mime, mappedExt] of ALLOWED_MIME_TYPES.entries()) {
+        if (mappedExt === ext) return mime;
+    }
+    return '';
+}
+
+function validateUploadMeta(contentType, sizeBytes, originalName = '') {
+    let normalizedType = (contentType || '').toLowerCase().split(';')[0].trim();
+    if (!normalizedType || normalizedType === 'application/octet-stream') {
+        const inferred = inferMimeFromExtension(originalName);
+        if (inferred) normalizedType = inferred;
+    }
+
     const ext = ALLOWED_MIME_TYPES.get(normalizedType);
     if (!ext) {
-        const err = new Error('Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM.');
+        const err = new Error('Unsupported file type. Allowed: JPEG, PNG, WebP, GIF, HEIC, MP4, MOV, WebM, PDF, DOC/DOCX, XLS/XLSX.');
         err.statusCode = 400;
         throw err;
     }
@@ -103,23 +124,39 @@ function validateUploadMeta(contentType, sizeBytes) {
     return { normalizedType, ext };
 }
 
-function buildObjectKey(userId, ext, originalName) {
-    const safeUser = String(userId || 'anon').replace(/[^a-zA-Z0-9_-]/g, '');
+function slugifySegment(input, fallback = 'general') {
+    const clean = String(input || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    return clean || fallback;
+}
+
+/**
+ * Hierarchical Backblaze B2 object key:
+ *   student/<category-slug>/<rollNumberOrUserId>/<timestamp>-<uuid>.<ext>
+ *   faculty/<category-slug>/<facultyIdOrUserId>/<timestamp>-<uuid>.<ext>
+ */
+function buildObjectKey({ ownerRole, category, userFolder, userId, ext, originalName }) {
+    const roleFolder = ownerRole === 'FACULTY' ? 'faculty' : 'student';
+    const categoryFolder = slugifySegment(category, 'general');
+    const ownerFolder = slugifySegment(userFolder || userId, 'user');
     const unique = `${Date.now()}-${crypto.randomUUID()}`;
     const safeExt = ext || path.extname(originalName || '') || '.jpg';
-    return `certificates/${safeUser}/${unique}${safeExt}`;
+    return `${roleFolder}/${categoryFolder}/${ownerFolder}/${unique}${safeExt}`;
 }
 
 function buildStoredUrl(cfg, key) {
     return cfg.publicUrl ? `${cfg.publicUrl}/${key}` : `/b2/${key}`;
 }
 
-async function createPresignedUpload({ userId, contentType, sizeBytes, originalName }) {
+async function createPresignedUpload({ ownerRole, category, userFolder, userId, contentType, sizeBytes, originalName }) {
     const b2 = getB2Client();
     if (!b2) return null;
 
-    const { normalizedType, ext } = validateUploadMeta(contentType, sizeBytes);
-    const key = buildObjectKey(userId, ext, originalName);
+    const { normalizedType, ext } = validateUploadMeta(contentType, sizeBytes, originalName);
+    const key = buildObjectKey({ ownerRole, category, userFolder, userId, ext, originalName });
     const command = new PutObjectCommand({
         Bucket: b2.config.bucket,
         Key: key,
@@ -137,12 +174,12 @@ async function createPresignedUpload({ userId, contentType, sizeBytes, originalN
     };
 }
 
-async function uploadBufferToB2({ userId, buffer, contentType, originalName }) {
+async function uploadBufferToB2({ ownerRole, category, userFolder, userId, buffer, contentType, originalName }) {
     const b2 = getB2Client();
     if (!b2) return null;
 
-    const { normalizedType, ext } = validateUploadMeta(contentType, buffer.length);
-    const key = buildObjectKey(userId, ext, originalName);
+    const { normalizedType, ext } = validateUploadMeta(contentType, buffer.length, originalName);
+    const key = buildObjectKey({ ownerRole, category, userFolder, userId, ext, originalName });
     await b2.client.send(new PutObjectCommand({
         Bucket: b2.config.bucket,
         Key: key,
@@ -169,6 +206,16 @@ async function createPresignedGetUrl(key, expiresIn = PRESIGN_GET_EXPIRES_SECOND
         Key: key
     });
     return getSignedUrl(b2.client, command, { expiresIn });
+}
+
+async function getB2ObjectStream(key) {
+    const b2 = getB2Client();
+    if (!b2 || !key) return null;
+    const res = await b2.client.send(new GetObjectCommand({
+        Bucket: b2.config.bucket,
+        Key: key
+    }));
+    return res.Body;
 }
 
 function extractKeyFromAttachment(att) {
@@ -215,10 +262,13 @@ module.exports = {
     extractRegionFromEndpoint,
     getB2Config,
     isB2Configured,
+    slugifySegment,
+    buildObjectKey,
     validateUploadMeta,
     createPresignedUpload,
     uploadBufferToB2,
     createPresignedGetUrl,
+    getB2ObjectStream,
     signCertificateAttachments,
     signCertificateList,
     deleteB2Object

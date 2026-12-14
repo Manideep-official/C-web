@@ -1,0 +1,16 @@
+[
+  {
+    "facultyId": "FAC001",
+    "name": "Dr. Sample Faculty",
+    "department": "AI&ML",
+    "designation": "Professor",
+    "email": ""
+  },
+  {
+    "facultyId": "FAC002",
+    "name": "Prof. Sample Two",
+    "department": "CSE",
+    "designation": "Associate Professor",
+    "email": ""
+  }
+]
