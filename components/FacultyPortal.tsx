@@ -2,27 +2,26 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, Certificate } from '../types';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
-import { FACULTY_ACTIVITY_CATEGORIES, FACULTY_DESIGNATIONS } from '../constants';
+import { FACULTY_ACTIVITY_CATEGORIES, FACULTY_DESIGNATIONS, FACULTY_SECTORS } from '../constants';
 import { FacultyActivityModal } from './FacultyActivityModal';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect } from './CustomSelect';
-import { AboutOctoideModal, AboutOctoideInlineCard } from './AboutOctoide';
+import { AboutOctoideModal } from './AboutOctoide';
 import { PortalSidebarDrawer } from './PortalSidebarDrawer';
+import { ConfirmDialog } from './ConfirmDialog';
 import { getApiUrl } from '../services/api';
 import { isRemoteUrl } from '../services/persistence';
 import {
   Plus,
   Edit2,
   Trash2,
-  CheckCircle2,
-  Clock,
   FileText,
   ExternalLink,
   X,
   BookOpen,
   Share2,
-  WifiOff,
   Menu,
+  Layers,
 } from 'lucide-react';
 
 interface FacultyPortalProps {
@@ -48,9 +47,12 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   onForceSync,
   isSyncing,
 }) => {
+  const [filterSector, setFilterSector] = useState('ALL');
   const [filterType, setFilterType] = useState('ALL');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<Certificate | null>(null);
+  const [certToDelete, setCertToDelete] = useState<Certificate | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -73,13 +75,15 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
     };
   }, []);
 
-  const navRef = useRef({ modalOpen, settingsOpen, aboutOpen, sidebarOpen });
-  navRef.current = { modalOpen, settingsOpen, aboutOpen, sidebarOpen };
+  const navRef = useRef({ modalOpen, settingsOpen, aboutOpen, sidebarOpen, certToDelete, logoutConfirmOpen });
+  navRef.current = { modalOpen, settingsOpen, aboutOpen, sidebarOpen, certToDelete, logoutConfirmOpen };
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listenerPromise = CapApp.addListener('backButton', () => {
-      if (navRef.current.aboutOpen) setAboutOpen(false);
+      if (navRef.current.certToDelete) setCertToDelete(null);
+      else if (navRef.current.logoutConfirmOpen) setLogoutConfirmOpen(false);
+      else if (navRef.current.aboutOpen) setAboutOpen(false);
       else if (navRef.current.modalOpen) setModalOpen(false);
       else if (navRef.current.settingsOpen) setSettingsOpen(false);
       else if (navRef.current.sidebarOpen) setSidebarOpen(false);
@@ -99,9 +103,41 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   );
 
   const filteredRecords = useMemo(() => {
-    if (filterType === 'ALL') return myRecords;
-    return myRecords.filter((r) => r.type === filterType);
-  }, [myRecords, filterType]);
+    return myRecords.filter((r) => {
+      if (filterSector !== 'ALL') {
+        const sectorTypes = FACULTY_ACTIVITY_CATEGORIES.filter((c) => c.sector === filterSector).map((c) => String(c.type));
+        if (!sectorTypes.includes(r.type)) return false;
+      }
+      if (filterType !== 'ALL' && r.type !== filterType) return false;
+      return true;
+    });
+  }, [myRecords, filterSector, filterType]);
+
+  const sectorFilterOptions = useMemo(() => {
+    return [
+      { value: 'ALL', label: `All Sectors (${myRecords.length})` },
+      ...FACULTY_SECTORS.map((sec) => {
+        const secTypes = FACULTY_ACTIVITY_CATEGORIES.filter((c) => c.sector === sec).map((c) => String(c.type));
+        const count = myRecords.filter((r) => secTypes.includes(r.type)).length;
+        return { value: sec, label: `${sec} (${count})` };
+      }),
+    ];
+  }, [myRecords]);
+
+  const categoryTypeOptions = useMemo(() => {
+    const matchingCats =
+      filterSector === 'ALL'
+        ? FACULTY_ACTIVITY_CATEGORIES
+        : FACULTY_ACTIVITY_CATEGORIES.filter((c) => c.sector === filterSector);
+    return [
+      { value: 'ALL', label: filterSector === 'ALL' ? `All Activity Types (${myRecords.length})` : 'All in Sector' },
+      ...matchingCats.map((cat) => ({
+        value: cat.type,
+        label: `${cat.label} (${myRecords.filter((r) => r.type === cat.type).length})`,
+        group: filterSector === 'ALL' ? cat.sector : undefined,
+      })),
+    ];
+  }, [myRecords, filterSector]);
 
   const verifiedCount = myRecords.filter((r) => r.verified).length;
 
@@ -149,7 +185,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
           >
             <Menu size={20} />
           </button>
-          <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 rounded-xl object-cover bg-white p-0.5 flex-shrink-0" />
+          <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 rounded-xl object-contain bg-white p-0.5 flex-shrink-0" />
           <div className="min-w-0">
             <h1 className="font-black text-lg sm:text-xl tracking-tight truncate flex items-center gap-1.5 app-logo">
               <span>C-web</span>
@@ -176,26 +212,25 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
 
       <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-5 pb-[calc(5.5rem+var(--sab))] space-y-5 flex-1">
 
-        {/* Category Filter */}
-        <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-zinc-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-zinc-700">
-            <BookOpen size={17} className="text-[#EC691F]" />
-            <span>Filter by Activity Category</span>
-          </div>
+        {/* Dual Sector & Activity Type Filter */}
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-zinc-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <CustomSelect
+            title="Select Sector"
+            value={filterSector}
+            onChange={(val) => {
+              setFilterSector(val);
+              setFilterType('ALL');
+            }}
+            icon={<Layers size={15} className="text-[#EC691F]" />}
+            options={sectorFilterOptions}
+          />
           <CustomSelect
             title="Filter by Activity Category"
             value={filterType}
             onChange={setFilterType}
             icon={<BookOpen size={15} className="text-[#EC691F]" />}
-            className="w-full sm:w-80"
             searchable
-            options={[
-              { value: 'ALL', label: `All Categories (${myRecords.length})` },
-              ...FACULTY_ACTIVITY_CATEGORIES.map((cat) => ({
-                value: cat.type,
-                label: `${cat.label} (${myRecords.filter((r) => r.type === cat.type).length})`,
-              })),
-            ]}
+            options={categoryTypeOptions}
           />
         </div>
 
@@ -218,8 +253,6 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
             {filteredRecords.map((cert) => {
-              const allRemote =
-                cert.attachments.length > 0 && cert.attachments.every((a) => isRemoteUrl(a.url));
               const extraEntries = Object.entries(cert.extraFields || {}).filter(
                 ([k, v]) =>
                   v !== '' &&
@@ -248,29 +281,6 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                         </span>
                       </div>
                     )}
-
-                    <div className="absolute top-3 left-3 flex gap-1.5">
-                      {allRemote ? (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-zinc-900/80 text-white flex items-center gap-1">
-                          <CheckCircle2 size={10} /> Synced
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-[#EC691F] text-white flex items-center gap-1">
-                          <WifiOff size={10} /> Local
-                        </span>
-                      )}
-                    </div>
-
-                    <div
-                      className={`absolute top-3 right-3 px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase flex items-center gap-1 ${
-                        cert.verified
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-white/95 text-zinc-700'
-                      }`}
-                    >
-                      {cert.verified ? <CheckCircle2 size={11} /> : <Clock size={11} />}
-                      {cert.verified ? 'Verified' : 'Pending'}
-                    </div>
                   </div>
 
                   {/* Body */}
@@ -336,11 +346,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                           <Edit2 size={15} />
                         </button>
                         <button
-                          onClick={() => {
-                            if (window.confirm(`Delete "${cert.title}"?`)) {
-                              onDelete(cert.id);
-                            }
-                          }}
+                          onClick={() => setCertToDelete(cert)}
                           className="p-2 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
                           title="Delete"
                         >
@@ -426,10 +432,6 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-[#EC691F] outline-none text-sm resize-none"
                 />
               </div>
-              <div className="pt-2 border-t border-zinc-100 space-y-2">
-                <label className="block text-xs font-bold uppercase text-zinc-500">About</label>
-                <AboutOctoideInlineCard onOpenModal={() => { setSettingsOpen(false); setAboutOpen(true); }} />
-              </div>
               <button
                 type="submit"
                 className="w-full min-h-[46px] py-3 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold text-sm shadow-sm"
@@ -469,7 +471,40 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
         onSync={() => onForceSync()}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAbout={() => setAboutOpen(true)}
-        onLogout={onLogout}
+        onLogout={() => setLogoutConfirmOpen(true)}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(certToDelete)}
+        variant="danger"
+        title="Delete Activity Post?"
+        message={
+          certToDelete
+            ? `"${certToDelete.title}" and its attached evidence will be permanently removed from your portfolio. This action cannot be undone.`
+            : ''
+        }
+        confirmLabel="Yes, Delete"
+        onCancel={() => setCertToDelete(null)}
+        onConfirm={() => {
+          if (certToDelete) {
+            onDelete(certToDelete.id);
+            setCertToDelete(null);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={logoutConfirmOpen}
+        variant="logout"
+        title="Log out of C-web?"
+        message="You are about to sign out of your Faculty account on this device. You will need to sign in again to submit or sync activities."
+        confirmLabel="Yes, Log Out"
+        cancelLabel="Stay Signed In"
+        onCancel={() => setLogoutConfirmOpen(false)}
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          onLogout();
+        }}
       />
 
       <AboutOctoideModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />

@@ -1,13 +1,14 @@
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { User, Certificate, AppNotification, Attachment, UserRole } from '../types';
-import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, Edit2, Download, Video, ChevronLeft, CheckCircle2, Loader2, Link as LinkIcon, RefreshCw, Maximize2, Globe, UploadCloud, FileSpreadsheet, Trophy, Zap, Star, FolderDown, Users, FileText, Filter, Info } from 'lucide-react';
-import { ACTIVITY_CATEGORIES, FACULTY_ACTIVITY_CATEGORIES } from '../constants';
+import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, Edit2, Download, Video, ChevronLeft, CheckCircle2, Loader2, Link as LinkIcon, RefreshCw, Maximize2, Globe, UploadCloud, FileSpreadsheet, Trophy, Zap, Star, FolderDown, Users, FileText, Filter, Info, Layers } from 'lucide-react';
+import { ACTIVITY_CATEGORIES, FACULTY_ACTIVITY_CATEGORIES, FACULTY_SECTORS } from '../constants';
 import { format, getYear } from 'date-fns';
 import { api, getApiUrl } from '../services/api';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect, SelectOption } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
+import { ConfirmDialog } from './ConfirmDialog';
 import * as XLSX from 'xlsx';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -123,6 +124,7 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ attachments, onOpen, size
 const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpdateUser, certificates, onUpdateCertificate, onLogout, notifications, onMarkNotificationsRead, onBulkImport, onForceSync, isSyncing }) => {
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'STUDENT' | 'FACULTY'>('ALL');
+  const [sectorFilter, setSectorFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -142,26 +144,56 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   // State for Detailed View Modal
   const [expandedCert, setExpandedCert] = useState<Certificate | null>(null);
 
-  // State for Export Date Range Modal & About Modal
+  // State for Export Date Range Modal, About Modal & Logout Confirmation
   const [showExportModal, setShowExportModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [exportFromDate, setExportFromDate] = useState('');
   const [exportToDate, setExportToDate] = useState('');
 
-  const categoryFilterOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [
-      { value: 'ALL', label: 'All Categories' },
-      { value: 'Co-curricular Activities', label: 'All Co-curricular', group: 'Sectors' },
-      { value: 'Extracurricular Activities', label: 'All Extra-curricular', group: 'Sectors' },
-    ];
-    Object.values(ACTIVITY_CATEGORIES).flat().forEach((t) => {
-      opts.push({ value: t, label: t, group: 'Student Activities' });
-    });
-    FACULTY_ACTIVITY_CATEGORIES.forEach((fc) => {
-      opts.push({ value: fc.type, label: fc.label, group: 'Faculty Activities' });
-    });
+  const sectorFilterOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [{ value: 'ALL', label: 'All Sectors' }];
+    if (roleFilter !== 'FACULTY') {
+      opts.push(
+        { value: 'Co-curricular Activities', label: 'Co-curricular Activities', group: 'Student Sectors' },
+        { value: 'Extracurricular Activities', label: 'Extracurricular Activities', group: 'Student Sectors' }
+      );
+    }
+    if (roleFilter !== 'STUDENT') {
+      FACULTY_SECTORS.forEach((sec) => {
+        opts.push({ value: sec, label: sec, group: 'Faculty Sectors' });
+      });
+    }
     return opts;
-  }, []);
+  }, [roleFilter]);
+
+  const categoryFilterOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [{ value: 'ALL', label: 'All Activity Types' }];
+
+    if (roleFilter !== 'FACULTY') {
+      if (sectorFilter === 'ALL' || sectorFilter === 'Co-curricular Activities') {
+        ACTIVITY_CATEGORIES['Co-curricular Activities'].forEach((item) => {
+          opts.push({ value: item, label: item, group: 'Co-curricular Activities' });
+        });
+      }
+      if (sectorFilter === 'ALL' || sectorFilter === 'Extracurricular Activities') {
+        ACTIVITY_CATEGORIES['Extracurricular Activities'].forEach((item) => {
+          opts.push({ value: item, label: item, group: 'Extracurricular Activities' });
+        });
+      }
+    }
+
+    if (roleFilter !== 'STUDENT') {
+      const matchingFaculty = FACULTY_ACTIVITY_CATEGORIES.filter(
+        (fc) => sectorFilter === 'ALL' || fc.sector === sectorFilter
+      );
+      matchingFaculty.forEach((fc) => {
+        opts.push({ value: fc.type, label: fc.label, group: fc.sector });
+      });
+    }
+
+    return opts;
+  }, [roleFilter, sectorFilter]);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeCertificates = useMemo(() => certificates.filter(c => !c.isDeleted), [certificates]);
@@ -182,6 +214,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     expandedCert,
     showExportModal,
     showAboutModal,
+    showLogoutConfirm,
     showNotifications,
     isEditingUserYear,
     selectedStudentId
@@ -189,9 +222,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
 
   useEffect(() => {
     stateRef.current = {
-      viewingCert, expandedCert, showExportModal, showAboutModal, showNotifications, isEditingUserYear, selectedStudentId
+      viewingCert, expandedCert, showExportModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId
     };
-  }, [viewingCert, expandedCert, showExportModal, showAboutModal, showNotifications, isEditingUserYear, selectedStudentId]);
+  }, [viewingCert, expandedCert, showExportModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId]);
 
   // Mobile Native Back Button Handling
   useEffect(() => {
@@ -202,6 +235,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       if (s.viewingCert) setViewingCert(null);
       else if (s.expandedCert) setExpandedCert(null);
       else if (s.showExportModal) setShowExportModal(false);
+      else if (s.showLogoutConfirm) setShowLogoutConfirm(false);
       else if (s.showAboutModal) setShowAboutModal(false);
       else if (s.showNotifications) setShowNotifications(false);
       else if (s.isEditingUserYear) setIsEditingUserYear(false);
@@ -226,6 +260,19 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         s.rollNumber.toLowerCase().includes(lowerSearch) ||
         (s.facultyId || '').toLowerCase().includes(lowerSearch);
       const studentCerts = activeCertificates.filter(c => c.studentId === s.id);
+      const matchesSector =
+        sectorFilter === 'ALL' ||
+        studentCerts.some(c => {
+          if (sectorFilter === 'Co-curricular Activities' || sectorFilter === 'Extracurricular Activities') {
+            return (
+              c.category === sectorFilter ||
+              ACTIVITY_CATEGORIES[sectorFilter].includes(c.type)
+            );
+          }
+          return FACULTY_ACTIVITY_CATEGORIES.some(
+            fc => fc.sector === sectorFilter && (c.type === fc.type || c.categorySlug === fc.slug)
+          );
+        });
       const matchesCategory =
         categoryFilter === 'ALL' ||
         studentCerts.some(c => (c.categorySlug || c.type) === categoryFilter || c.type === categoryFilter || c.category === categoryFilter);
@@ -234,7 +281,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       if (filterYear !== 'ALL') { matchesYear = (s.year || '').includes(filterYear); }
       let matchesBranch = true;
       if (filterBranch !== 'ALL') { matchesBranch = (s.branch || s.department || '') === filterBranch; }
-      return (matchesProfile || matchesCertificates) && matchesYear && matchesBranch && matchesCategory;
+      return (matchesProfile || matchesCertificates) && matchesYear && matchesBranch && matchesSector && matchesCategory;
     });
 
     return result.sort((a, b) => {
@@ -280,7 +327,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       }
       return a.name.localeCompare(b.name);
     });
-  }, [students, searchTerm, filterYear, filterBranch, categoryFilter, sortBy, activeCertificates]);
+  }, [students, searchTerm, filterYear, filterBranch, sectorFilter, categoryFilter, sortBy, activeCertificates]);
 
   const getStudentCertCount = (studentId: string) => activeCertificates.filter(c => c.studentId === studentId).length;
   const selectedStudent = useMemo(() => students.find(s => s.id === selectedStudentId), [selectedStudentId, students]);
@@ -727,7 +774,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       {/* 1. Header (#EC691F + Safe Area Top) */}
       <header className="bg-[#EC691F] text-white px-3 sm:px-6 pt-[calc(var(--sat)+0.65rem)] pb-3 flex items-center justify-between shadow-sm flex-shrink-0 z-30 gap-2 sticky top-0">
           <div className="flex items-center gap-2.5 flex-shrink-0 min-w-0">
-            <img src="/logo.png" alt="C-web Logo" className="w-8 h-8 object-cover rounded-xl bg-white p-0.5 flex-shrink-0" />
+            <img src="/logo.png" alt="C-web Logo" className="w-8 h-8 object-contain rounded-xl bg-white p-0.5 flex-shrink-0" />
             <div className="min-w-0">
               <span className="font-black text-base sm:text-xl tracking-tight text-white app-logo flex items-center gap-1.5">
                 <span>C-web</span>
@@ -776,7 +823,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 <Info size={16} />
             </button>
 
-            <button onClick={onLogout} title="Logout" className="flex items-center justify-center gap-1.5 bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold px-2.5 sm:px-3 h-9 rounded-xl transition-colors flex-shrink-0 shadow-sm">
+            <button onClick={() => setShowLogoutConfirm(true)} title="Logout" className="flex items-center justify-center gap-1.5 bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold px-2.5 sm:px-3 h-9 rounded-xl transition-colors flex-shrink-0 shadow-sm">
                <LogOut size={15} /> <span className="hidden md:block">Logout</span>
             </button>
          </div>
@@ -848,6 +895,8 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                         key={tab.key}
                         onClick={() => {
                           setRoleFilter(tab.key);
+                          setSectorFilter('ALL');
+                          setCategoryFilter('ALL');
                           setSelectedStudentId(null);
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
@@ -880,7 +929,19 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                     </div>
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                         <CustomSelect
-                          title="Filter by Category"
+                          title="Select Sector"
+                          value={sectorFilter}
+                          onChange={(val) => {
+                            setSectorFilter(val);
+                            setCategoryFilter('ALL');
+                          }}
+                          options={sectorFilterOptions}
+                          icon={<Layers size={14} className="text-[#EC691F]" />}
+                          className="col-span-2 sm:w-48"
+                          searchable
+                        />
+                        <CustomSelect
+                          title="Filter by Activity Type"
                           value={categoryFilter}
                           onChange={setCategoryFilter}
                           options={categoryFilterOptions}
@@ -1319,6 +1380,20 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       </div>
 
       <AboutOctoideModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
+
+      <ConfirmDialog
+        isOpen={showLogoutConfirm}
+        variant="logout"
+        title="Log out of C-web Admin?"
+        message="You are about to sign out of the Admin console on this device. You will need to sign in again to continue."
+        confirmLabel="Yes, Log Out"
+        cancelLabel="Stay Signed In"
+        onCancel={() => setShowLogoutConfirm(false)}
+        onConfirm={() => {
+          setShowLogoutConfirm(false);
+          onLogout();
+        }}
+      />
     </div>
   );
 };

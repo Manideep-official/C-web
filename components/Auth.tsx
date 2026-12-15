@@ -546,7 +546,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
         <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center">
           <div className="flex items-center gap-2.5 bg-white px-4 py-2.5 rounded-2xl shadow-md mb-3">
-            <img src="/logo.png" alt="C-web Logo" className="w-8 h-8 object-cover rounded-lg" />
+            <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 object-contain rounded-lg" />
             <span className="text-2xl font-black tracking-tight app-logo text-zinc-900">
               C-<span className="text-[#EC691F]">web</span>
             </span>

@@ -141,7 +141,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
           />
           <div
             role="listbox"
-            className="fixed inset-x-0 bottom-0 z-[90] rounded-t-3xl sm:rounded-2xl bg-white border border-zinc-200 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-full sm:mt-1.5 sm:min-w-[230px] sm:w-full dropdown-sheet-max sm:max-h-72 flex flex-col overflow-hidden animate-in fade-in duration-150 pb-[var(--sab)] sm:pb-0"
+            className="fixed inset-x-0 bottom-0 z-[90] rounded-t-3xl sm:rounded-2xl bg-white border border-zinc-200 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-full sm:mt-1.5 sm:min-w-[240px] sm:max-w-[320px] sm:w-full dropdown-sheet-max sm:max-h-72 flex flex-col overflow-hidden animate-in fade-in duration-150 pb-[var(--sab)] sm:pb-0"
           >
             {/* Mobile Sheet Handle & Header */}
             <div className="sm:hidden flex items-center justify-between px-5 py-3.5 bg-[#EC691F] text-white flex-shrink-0">
@@ -192,7 +192,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                       const isSelected = opt.value === value;
                       return (
                         <button
-                          key={opt.value}
+                          key={`${groupName || '__root'}::${opt.value}`}
                           type="button"
                           disabled={opt.disabled}
                           role="option"

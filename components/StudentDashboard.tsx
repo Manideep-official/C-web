@@ -1,14 +1,15 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, Certificate, Attachment } from '../types';
-import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, AlertTriangle, WifiOff, Link as LinkIcon, Share2, RefreshCw, Menu } from 'lucide-react';
+import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, WifiOff, Link as LinkIcon, Share2, RefreshCw, Menu, Layers } from 'lucide-react';
 import { format, isSameMonth, compareDesc } from 'date-fns';
 import { setApiUrl, getApiUrl, api } from '../services/api'; 
-import { saveFileLocal, isRemoteUrl } from '../services/persistence';
+import { saveFileLocal } from '../services/persistence';
 import { ACTIVITY_CATEGORIES } from '../constants';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect, SelectOption } from './CustomSelect';
-import { AboutOctoideModal, AboutOctoideInlineCard } from './AboutOctoide';
+import { AboutOctoideModal } from './AboutOctoide';
 import { PortalSidebarDrawer } from './PortalSidebarDrawer';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
@@ -110,22 +111,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
+  const [filterSector, setFilterSector] = useState<string>('ALL');
   const [filterType, setFilterType] = useState<string>('ALL');
 
-  const categoryFilterOptions: SelectOption[] = useMemo(() => {
-    const opts: SelectOption[] = [
-      { value: 'ALL', label: 'All Categories' },
-      { value: 'Co-curricular Activities', label: 'All Co-curricular', group: 'Sectors' },
-      { value: 'Extracurricular Activities', label: 'All Extra-curricular', group: 'Sectors' },
-    ];
-    ACTIVITY_CATEGORIES['Co-curricular Activities'].forEach((item) => {
-      opts.push({ value: item, label: item, group: 'Co-curricular Activities' });
-    });
-    ACTIVITY_CATEGORIES['Extracurricular Activities'].forEach((item) => {
-      opts.push({ value: item, label: item, group: 'Extracurricular Activities' });
-    });
-    return opts;
-  }, []);
+  const handleSectorFilterChange = (nextSector: string) => {
+    setFilterSector(nextSector);
+    setFilterType('ALL');
+  };
   const [localSearch, setLocalSearch] = useState('');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   
@@ -197,6 +190,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   const stateRef = useRef({
     viewingCert,
     certToDelete,
+    isLogoutConfirmOpen,
     isModalOpen,
     isSettingsOpen,
     isAboutOpen,
@@ -207,9 +201,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
 
   useEffect(() => {
     stateRef.current = {
-      viewingCert, certToDelete, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser
+      viewingCert, certToDelete, isLogoutConfirmOpen, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser
     };
-  }, [viewingCert, certToDelete, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser]);
+  }, [viewingCert, certToDelete, isLogoutConfirmOpen, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser]);
 
   // Mobile Native Back Button Handling
   useEffect(() => {
@@ -219,6 +213,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       const s = stateRef.current;
       if (s.viewingCert) setViewingCert(null);
       else if (s.certToDelete) setCertToDelete(null);
+      else if (s.isLogoutConfirmOpen) setIsLogoutConfirmOpen(false);
       else if (s.isAboutOpen) setIsAboutOpen(false);
       else if (s.isModalOpen) setIsModalOpen(false);
       else if (s.isSettingsOpen) setIsSettingsOpen(false);
@@ -242,13 +237,69 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   const myCertificates = useMemo(() => certificates.filter(c => c.studentId === user.id && !c.isDeleted).sort((a,b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate))), [certificates, user.id]);
   const currentMonthCerts = useMemo(() => myCertificates.filter(c => isSameMonth(new Date(c.uploadDate), new Date())).length, [myCertificates]);
   const currentLevel = Math.max(1, Math.floor(currentMonthCerts / 2) + 1);
+
+  const matchesCategoryFilters = (c: Certificate) => {
+    if (filterSector !== 'ALL') {
+      const sectorItems = ACTIVITY_CATEGORIES[filterSector as keyof typeof ACTIVITY_CATEGORIES] || [];
+      if (c.category !== filterSector && !sectorItems.includes(c.type)) {
+        return false;
+      }
+    }
+    if (filterType !== 'ALL' && c.type !== filterType) {
+      return false;
+    }
+    return true;
+  };
+
+  const sectorFilterOptions: SelectOption[] = useMemo(() => {
+    const coCount = myCertificates.filter(
+      (c) =>
+        c.category === 'Co-curricular Activities' ||
+        ACTIVITY_CATEGORIES['Co-curricular Activities'].includes(c.type)
+    ).length;
+    const extraCount = myCertificates.filter(
+      (c) =>
+        c.category === 'Extracurricular Activities' ||
+        ACTIVITY_CATEGORIES['Extracurricular Activities'].includes(c.type)
+    ).length;
+    return [
+      { value: 'ALL', label: `All Sectors (${myCertificates.length})` },
+      { value: 'Co-curricular Activities', label: `Co-curricular (${coCount})` },
+      { value: 'Extracurricular Activities', label: `Extracurricular (${extraCount})` },
+    ];
+  }, [myCertificates]);
+
+  const activityTypeOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [
+      {
+        value: 'ALL',
+        label: filterSector === 'ALL' ? 'All Activities' : 'All in Sector',
+      },
+    ];
+    if (filterSector === 'ALL' || filterSector === 'Co-curricular Activities') {
+      ACTIVITY_CATEGORIES['Co-curricular Activities'].forEach((item) => {
+        opts.push({
+          value: item,
+          label: item,
+          group: filterSector === 'ALL' ? 'Co-curricular Activities' : undefined,
+        });
+      });
+    }
+    if (filterSector === 'ALL' || filterSector === 'Extracurricular Activities') {
+      ACTIVITY_CATEGORIES['Extracurricular Activities'].forEach((item) => {
+        opts.push({
+          value: item,
+          label: item,
+          group: filterSector === 'ALL' ? 'Extracurricular Activities' : undefined,
+        });
+      });
+    }
+    return opts;
+  }, [filterSector]);
   
   const filteredMyCertificates = useMemo(() => {
-    return myCertificates.filter(c => {
-        const matchesType = filterType === 'ALL' || c.category === filterType || c.type === filterType;
-        return matchesType;
-    });
-  }, [myCertificates, filterType]);
+    return myCertificates.filter(matchesCategoryFilters);
+  }, [myCertificates, filterSector, filterType]);
 
   const globalAnalyticsData = useMemo(() => {
     // Only count certificates from active students in the same year
@@ -261,8 +312,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     const allFilteredCerts = certificates.filter(c => {
         if (c.isDeleted) return false;
         if (!studentIds.has(c.studentId)) return false; // Ignore ghost or admin certs
-        const matchesType = filterType === 'ALL' || c.category === filterType || c.type === filterType;
-        return matchesType;
+        return matchesCategoryFilters(c);
     });
 
     const totalAchievements = allFilteredCerts.length;
@@ -279,7 +329,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       .map(([type, count]) => ({ type, count }));
       
     return { totalAchievements, totalWins, topActivities };
-  }, [certificates, filterType]);
+  }, [certificates, allUsers, user.year, filterSector, filterType]);
 
   const myAnalyticsData = useMemo(() => {
     const totalAchievements = filteredMyCertificates.length;
@@ -587,7 +637,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
              </button>
              <div className="flex items-center gap-2 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity min-w-0" onClick={handleCloseDetail}>
                <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center shadow-sm overflow-hidden p-0.5 flex-shrink-0">
-                   <img src="/logo.png" alt="Logo" className="w-full h-full object-cover rounded-lg" />
+                   <img src="/logo.png" alt="Logo" className="w-full h-full object-contain rounded-lg" />
                </div>
                <div className="min-w-0">
                  <span className="font-black text-lg tracking-tight text-white app-logo block leading-none">C-web</span>
@@ -603,31 +653,18 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
            )}
          </div>
          
-         {/* Search + Category Filter */}
-         <div className="flex-1 flex justify-center md:max-w-xl md:mx-4 md:order-2">
-                <div className="flex items-center gap-2 w-full">
-                    <form onSubmit={handleSearch} className="relative flex-1 min-w-0">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={15} />
-                        <input 
-                            type="text" 
-                            placeholder="Search student roll number..." 
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full pl-9 pr-3 py-2 bg-white text-zinc-900 rounded-xl text-xs sm:text-sm outline-none placeholder:text-zinc-400 shadow-sm focus:ring-2 focus:ring-white/40"
-                        />
-                    </form>
-                    
-                    <CustomSelect
-                      variant="header"
-                      title="Filter by Category"
-                      value={filterType}
-                      onChange={setFilterType}
-                      options={categoryFilterOptions}
-                      icon={<Filter size={14} className="text-white" />}
-                      className="flex-shrink-0 max-w-[165px] sm:max-w-[200px]"
-                      searchable
+         {/* Student Roll Number Search */}
+         <div className="flex-1 flex justify-center md:max-w-md md:mx-4 md:order-2">
+                <form onSubmit={handleSearch} className="relative w-full">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={15} />
+                    <input 
+                        type="text" 
+                        placeholder="Search student roll number..." 
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2 bg-white text-zinc-900 rounded-xl text-xs sm:text-sm outline-none placeholder:text-zinc-400 shadow-sm focus:ring-2 focus:ring-white/40"
                     />
-                </div>
+                </form>
          </div>
       </header>
 
@@ -640,9 +677,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
             {/* List Content */}
             <div className="flex-1 md:overflow-y-auto p-3.5 sm:p-6 pb-[calc(6rem+var(--sab))] md:pb-6">
                 
-                <div className="mb-4">
+                <div className="mb-3.5">
                     <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-tight">My Achievements</h1>
                     <p className="text-xs text-zinc-500 mt-0.5">Manage and track your academic achievements</p>
+                </div>
+
+                {/* Dual Sector & Activity Type Filter Bar */}
+                <div className="bg-white rounded-2xl p-2.5 sm:p-3 border border-zinc-200 shadow-sm mb-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <CustomSelect
+                      title="Select Sector"
+                      value={filterSector}
+                      onChange={handleSectorFilterChange}
+                      options={sectorFilterOptions}
+                      icon={<Layers size={15} className="text-[#EC691F]" />}
+                    />
+                    <CustomSelect
+                      title="Select Activity Type"
+                      value={filterType}
+                      onChange={setFilterType}
+                      options={activityTypeOptions}
+                      icon={<Filter size={15} className="text-[#EC691F]" />}
+                      searchable
+                    />
                 </div>
 
                 {filteredMyCertificates.length === 0 ? (
@@ -663,22 +719,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                 {cert.attachments && cert.attachments.length > 0 ? (
                                     <div className="w-full h-48 bg-zinc-100 relative">
                                         <CachedMedia attachment={cert.attachments[0]} className="w-full h-full object-cover" />
-                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors" />
-                                        <div className="absolute top-3 left-3 flex gap-1">
-                                            {cert.attachments.every(a => isRemoteUrl(a.url)) ? (
-                                                <div className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide bg-zinc-900/80 text-white flex items-center gap-1">
-                                                    <CheckCircle2 size={10} /> Synced
-                                                </div>
-                                            ) : (
-                                                <div className="px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide bg-[#EC691F] text-white flex items-center gap-1">
-                                                    <WifiOff size={10} /> Local
-                                                </div>
-                                            )}
-                                        </div>
-                                        <div className={`absolute top-3 right-3 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-wide shadow-sm ${cert.verified ? 'bg-emerald-600 text-white' : 'bg-white/95 text-zinc-700'}`}>
-                                            {cert.verified ? 'Verified' : 'Pending'}
-                                        </div>
-
+                                        <div className="absolute inset-0 bg-black/0 group-hover/media:bg-black/5 transition-colors" />
                                     </div>
                                 ) : (
                                     <div className="w-full h-48 bg-zinc-50 flex items-center justify-center text-zinc-300">
@@ -799,9 +840,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                                         <h4 className="font-bold text-sm text-zinc-900 leading-tight">{cert.title}</h4>
                                                         <p className="text-xs text-zinc-500 mt-0.5">{cert.organizer}</p>
                                                     </div>
-                                                    <span className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-bold uppercase ${cert.verified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
-                                                        {cert.verified ? 'Verified' : 'Pending'}
-                                                    </span>
                                                 </div>
                                                 <div className="flex items-center gap-2 mt-2 flex-wrap">
                                                     <span className="px-2 py-0.5 rounded bg-[#FFF4EC] text-[#B8490D] text-[10px] font-bold uppercase">{cert.type}</span>
@@ -859,9 +897,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                     <div>
                                         <h2 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-snug">{selectedCert.title}</h2>
                                         <p className="text-[#EC691F] font-semibold mt-1 text-sm">{selectedCert.organizer}</p>
-                                    </div>
-                                    <div className={`shrink-0 px-2.5 py-1 rounded-md text-[10px] font-bold uppercase ${selectedCert.verified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}`}>
-                                        {selectedCert.verified ? 'Verified' : 'Pending'}
                                     </div>
                                 </div>
                             </div>
@@ -1002,11 +1037,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                         </div>
                     </div>
 
-                    <div className="pt-2 border-t border-zinc-100 space-y-2">
-                        <h4 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">About Company</h4>
-                        <AboutOctoideInlineCard onOpenModal={() => { setIsSettingsOpen(false); setIsAboutOpen(true); }} />
-                    </div>
-
                     <div className="pt-2 flex gap-3">
                         <button type="button" onClick={() => setIsSettingsOpen(false)} className="flex-1 min-h-[44px] py-2.5 rounded-xl border border-zinc-200 text-sm font-bold text-zinc-600 hover:bg-zinc-50">Cancel</button>
                         <button type="submit" className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white text-sm font-bold shadow-sm">
@@ -1122,22 +1152,34 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
         </div>
       )}
 
-      {/* --- DELETE CONFIRMATION MODAL --- */}
-      {certToDelete && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center animate-in zoom-in-95 duration-200">
-            <div className="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
-              <AlertTriangle size={24} />
-            </div>
-            <h3 className="text-lg font-bold text-zinc-900 mb-2">Delete Certificate?</h3>
-            <p className="text-sm text-zinc-500 mb-6">"{certToDelete.title}" will be permanently deleted. This action cannot be undone.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setCertToDelete(null)} className="flex-1 min-h-[44px] py-2.5 rounded-xl border border-zinc-200 text-sm font-bold text-zinc-600 hover:bg-zinc-50">Cancel</button>
-              <button onClick={executeDelete} className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold">Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* --- DELETE & LOGOUT CONFIRMATION MODALS --- */}
+      <ConfirmDialog
+        isOpen={Boolean(certToDelete)}
+        variant="danger"
+        title="Delete Achievement?"
+        message={
+          certToDelete
+            ? `"${certToDelete.title}" and its attached files will be permanently removed. This action cannot be undone.`
+            : ''
+        }
+        confirmLabel="Yes, Delete"
+        onCancel={() => setCertToDelete(null)}
+        onConfirm={executeDelete}
+      />
+
+      <ConfirmDialog
+        isOpen={isLogoutConfirmOpen}
+        variant="logout"
+        title="Log out of C-web?"
+        message="You are about to sign out of your account on this device. You will need to sign in again to access or upload certificates."
+        confirmLabel="Yes, Log Out"
+        cancelLabel="Stay Signed In"
+        onCancel={() => setIsLogoutConfirmOpen(false)}
+        onConfirm={() => {
+          setIsLogoutConfirmOpen(false);
+          onLogout();
+        }}
+      />
 
       {/* --- MEDIA VIEWER (FULLSCREEN WITH SWIPE) --- */}
       {viewingCert && (
@@ -1205,7 +1247,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
         onSync={onForceSync ? () => onForceSync() : undefined}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAbout={() => setIsAboutOpen(true)}
-        onLogout={onLogout}
+        onLogout={() => setIsLogoutConfirmOpen(true)}
       />
 
       <AboutOctoideModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />

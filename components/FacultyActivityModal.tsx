@@ -356,6 +356,7 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               options={FACULTY_ACTIVITY_CATEGORIES.map((cat) => ({
                 value: cat.type,
                 label: cat.label,
+                group: cat.sector,
               }))}
             />
           </div>
