@@ -11,6 +11,7 @@ process.env.FIREBASE_PROJECT_ID = 'c-web-test-project';
 const {
     hashSecret,
     verifySecret,
+    validateStrongPassword,
     signToken,
     signStepToken,
     verifyStepToken,
@@ -25,11 +26,19 @@ const gmail = require('../src/gmail');
 const { verifyFirebaseIdToken } = require('../src/firebaseAuth');
 const { mapUserRow, mapCertificateRow, toMysqlDate, splitSqlStatements, slugifyCategory } = require('../src/db');
 
-test('hashSecret, verifySecret, and stepToken validate auth steps', () => {
+test('hashSecret, verifySecret, validateStrongPassword, and stepToken validate auth steps', () => {
     const hash = hashSecret('MyStrongPass#1');
     assert.ok(hash.includes(':'));
     assert.equal(verifySecret('MyStrongPass#1', hash), true);
     assert.equal(verifySecret('WrongPass', hash), false);
+
+    assert.match(validateStrongPassword('Ab1!'), /at least 8 characters/);
+    assert.match(validateStrongPassword('abcdef1!'), /uppercase/);
+    assert.match(validateStrongPassword('ABCDEF1!'), /lowercase/);
+    assert.match(validateStrongPassword('Abcdefg!'), /number/);
+    assert.match(validateStrongPassword('Abcdef12'), /special symbol/);
+    assert.match(validateStrongPassword('Abc def1!'), /spaces/);
+    assert.equal(validateStrongPassword('MyStrongPass#1'), null);
 
     const stepToken = signStepToken({ accountType: 'STUDENT', accountKey: '24KN1A6164' });
     const decoded = verifyStepToken(stepToken);

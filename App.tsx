@@ -167,7 +167,8 @@ const App: React.FC = () => {
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
       try {
-        StatusBar.setStyle({ style: Style.Light });
+        StatusBar.setStyle({ style: Style.Dark });
+        StatusBar.setBackgroundColor({ color: '#EC691F' });
         StatusBar.setOverlaysWebView({ overlay: true });
       } catch (e) {
         console.warn('Capacitor plugin warn', e);
@@ -486,7 +487,16 @@ const App: React.FC = () => {
     }
   };
 
-  if (!isDataLoaded) return <div className="h-screen flex items-center justify-center">Loading...</div>;
+  if (!isDataLoaded) {
+    return (
+      <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-white text-zinc-700 gap-3 pt-[var(--sat)] pb-[var(--sab)]">
+        <div className="w-14 h-14 rounded-2xl bg-[#EC691F] flex items-center justify-center shadow-md overflow-hidden p-1.5">
+          <img src="/logo.png" alt="C-web" className="w-full h-full object-cover rounded-xl bg-white" />
+        </div>
+        <span className="text-sm font-bold text-zinc-600">Loading C-web...</span>
+      </div>
+    );
+  }
 
   if (!authState.isAuthenticated || !authState.user) {
     return <Auth onLogin={handleLogin} existingUsers={users} />;

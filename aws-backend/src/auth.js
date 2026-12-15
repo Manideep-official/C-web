@@ -111,9 +111,21 @@ function socketAuthMiddleware(socket, next) {
     }
 }
 
+function validateStrongPassword(password) {
+    const p = typeof password === 'string' ? password : '';
+    if (p.length < 8) return 'Password must be at least 8 characters long.';
+    if (!/[A-Z]/.test(p)) return 'Password must include at least 1 uppercase letter.';
+    if (!/[a-z]/.test(p)) return 'Password must include at least 1 lowercase letter.';
+    if (!/[0-9]/.test(p)) return 'Password must include at least 1 number.';
+    if (!/[^A-Za-z0-9\s]/.test(p)) return 'Password must include at least 1 special symbol.';
+    if (/\s/.test(p)) return 'Password must not contain spaces.';
+    return null;
+}
+
 module.exports = {
     hashSecret,
     verifySecret,
+    validateStrongPassword,
     signToken,
     signStepToken,
     verifyStepToken,

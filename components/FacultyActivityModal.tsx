@@ -320,27 +320,27 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
   };
 
   const inputCls =
-    'w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 focus:bg-white focus:border-indigo-500 outline-none text-sm';
-  const labelCls = 'block text-xs font-bold text-gray-700 uppercase mb-1';
+    'w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none text-sm text-zinc-900';
+  const labelCls = 'block text-xs font-bold text-zinc-700 uppercase mb-1';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-indigo-950 text-white">
-          <div>
-            <h2 className="text-lg font-extrabold">
+    <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 flex items-center justify-between bg-[#EC691F] text-white flex-shrink-0">
+          <div className="min-w-0 pr-2">
+            <h2 className="text-lg font-extrabold truncate">
               {editingRecord ? 'Edit Faculty Activity' : 'Submit Faculty Activity'}
             </h2>
-            <p className="text-xs text-indigo-200">
-              Stored under Backblaze B2: faculty/{meta.slug}/{user.facultyId || user.rollNumber}
+            <p className="text-xs text-white/85 truncate">
+              {meta.label}
             </p>
           </div>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/10">
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-white/15 flex-shrink-0">
             <X size={20} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 pb-[calc(1.25rem+var(--sab))] overflow-y-auto space-y-4">
           {/* Category Selector */}
           <div>
             <label className={labelCls}>Activity Category *</label>
@@ -512,7 +512,7 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
                           type="checkbox"
                           checked={Boolean(extraFields[fieldKey])}
                           onChange={(e) => setField(fieldKey, e.target.checked)}
-                          className="rounded text-indigo-600"
+                          className="rounded accent-[#EC691F] text-[#EC691F]"
                         />
                         {idxKey}
                       </label>
@@ -575,8 +575,8 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
                       onClick={() => setField('role', r)}
                       className={`py-2.5 rounded-xl font-bold text-sm border ${
                         (extraFields.role || 'Presenter') === r
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-gray-50 text-gray-700 border-gray-200'
+                          ? 'bg-[#EC691F] text-white border-[#EC691F]'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200'
                       }`}
                     >
                       {r}
@@ -879,8 +879,8 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
                       onClick={() => setField('patentStatus', status)}
                       className={`py-2.5 rounded-xl font-bold text-sm border ${
                         (extraFields.patentStatus || 'Published') === status
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-gray-50 text-gray-700 border-gray-200'
+                          ? 'bg-[#EC691F] text-white border-[#EC691F]'
+                          : 'bg-zinc-50 text-zinc-700 border-zinc-200'
                       }`}
                     >
                       {status}
@@ -1367,12 +1367,12 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
           )}
 
           {/* Evidence Upload */}
-          <div className="pt-2 border-t border-gray-100">
+          <div className="pt-2 border-t border-zinc-100">
             <label className={labelCls}>{meta.evidenceLabel} *</label>
-            <label className="flex flex-col items-center justify-center border-2 border-dashed border-indigo-200 rounded-2xl p-5 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition-colors">
-              <UploadCloud size={28} className="text-indigo-500 mb-1" />
-              <span className="text-xs font-bold text-indigo-700">
-                Upload PDF, PNG, JPG, XLS, DOC (up to 20MB)
+            <label className="flex flex-col items-center justify-center border-2 border-dashed border-[#FAD4BD] rounded-2xl p-5 bg-[#FFF9F5] hover:bg-[#FFF4EC] cursor-pointer transition-colors">
+              <UploadCloud size={28} className="text-[#EC691F] mb-1" />
+              <span className="text-xs font-bold text-[#B8490D] text-center">
+                Upload PDF, PNG, JPG, XLS, DOC (up to 25MB)
               </span>
               <input
                 type="file"
@@ -1388,21 +1388,21 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
                 {attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="flex items-center justify-between px-3 py-2 bg-gray-50 rounded-xl border border-gray-200 text-xs"
+                    className="flex items-center justify-between px-3 py-2 bg-zinc-50 rounded-xl border border-zinc-200 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <FileText size={16} className="text-indigo-500 flex-shrink-0" />
-                      <span className="truncate font-medium text-gray-700">
+                      <FileText size={16} className="text-[#EC691F] flex-shrink-0" />
+                      <span className="truncate font-medium text-zinc-700">
                         {att.fileName || att.id}
                       </span>
-                      <span className="uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold text-[10px]">
+                      <span className="uppercase px-1.5 py-0.5 rounded bg-[#FFF4EC] text-[#B8490D] font-bold text-[10px] flex-shrink-0">
                         {att.type}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                      className="text-red-500 hover:text-red-700 p-1"
+                      className="text-red-500 hover:text-red-700 p-1.5 flex-shrink-0"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -1412,18 +1412,18 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
             )}
           </div>
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+          <div className="flex justify-end gap-3 pt-4 border-t border-zinc-100">
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2.5 rounded-xl font-bold text-sm text-gray-600 hover:bg-gray-100"
+              className="min-h-[44px] px-5 py-2.5 rounded-xl font-bold text-sm text-zinc-600 hover:bg-zinc-100"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="px-6 py-2.5 rounded-xl font-bold text-sm bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg flex items-center gap-2 disabled:opacity-60"
+              className="min-h-[44px] px-6 py-2.5 rounded-xl font-bold text-sm bg-[#EC691F] hover:bg-[#D35814] text-white shadow-sm flex items-center gap-2 disabled:opacity-60"
             >
               {isSubmitting && <Loader2 size={16} className="animate-spin" />}
               {editingRecord ? 'Save Changes' : 'Submit Activity'}

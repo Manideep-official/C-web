@@ -23,6 +23,7 @@ const {
     signToken,
     signStepToken,
     verifyStepToken,
+    validateStrongPassword,
     requireAuth,
     requireAdmin,
     socketAuthMiddleware
@@ -576,10 +577,11 @@ app.post('/auth/setup-account', authLimiter, async (req, res) => {
     try {
         const { stepToken, password, firebaseIdToken, profile } = req.body || {};
         if (!stepToken || !password || !firebaseIdToken) {
-            return res.status(400).json({ error: 'Password and Sign in with Google verification are required.' });
+            return res.status(400).json({ error: 'Password and Google verification are required.' });
         }
-        if (String(password).length < 6) {
-            return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        const pwdErr = validateStrongPassword(String(password));
+        if (pwdErr) {
+            return res.status(400).json({ error: pwdErr });
         }
 
         let step;
@@ -832,8 +834,9 @@ app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
         if (!challengeId || !otp || !newPassword) {
             return res.status(400).json({ error: 'Challenge ID, 6-digit OTP, and new password are required.' });
         }
-        if (String(newPassword).length < 6) {
-            return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        const pwdErr = validateStrongPassword(String(newPassword));
+        if (pwdErr) {
+            return res.status(400).json({ error: pwdErr });
         }
 
         const challenge = await db.getOtpChallenge(String(challengeId));

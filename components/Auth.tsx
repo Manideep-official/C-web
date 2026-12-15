@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { User, UserRole } from '../types';
 import { FACULTY_DESIGNATIONS } from '../constants';
 import { api, VerifyRegistryResponse } from '../services/api';
@@ -14,6 +14,10 @@ import {
   KeyRound,
   CheckCircle2,
   ArrowRight,
+  Eye,
+  EyeOff,
+  Check,
+  Circle,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -25,6 +29,137 @@ interface AuthProps {
 
 type RoleTab = 'STUDENT' | 'FACULTY' | 'ADMIN';
 type PageStage = 'STEP1' | 'STEP2_LOGIN' | 'STEP2_SETUP' | 'FORGOT_REQUEST' | 'FORGOT_VERIFY';
+
+interface PasswordRule {
+  id: string;
+  label: string;
+  met: boolean;
+}
+
+function getPasswordRules(password: string): PasswordRule[] {
+  return [
+    { id: 'len', label: 'Min 8 characters', met: password.length >= 8 },
+    { id: 'upper', label: '1 uppercase (A-Z)', met: /[A-Z]/.test(password) },
+    { id: 'lower', label: '1 lowercase (a-z)', met: /[a-z]/.test(password) },
+    { id: 'num', label: '1 number (0-9)', met: /[0-9]/.test(password) },
+    { id: 'sym', label: '1 symbol (!@#$...)', met: /[^A-Za-z0-9\s]/.test(password) },
+    { id: 'space', label: 'No spaces', met: password.length > 0 && !/\s/.test(password) },
+  ];
+}
+
+function getPasswordValidationError(password: string): string | null {
+  if (password.length < 8) return 'Password must be at least 8 characters long.';
+  if (!/[A-Z]/.test(password)) return 'Password must include at least 1 uppercase letter.';
+  if (!/[a-z]/.test(password)) return 'Password must include at least 1 lowercase letter.';
+  if (!/[0-9]/.test(password)) return 'Password must include at least 1 number.';
+  if (!/[^A-Za-z0-9\s]/.test(password)) return 'Password must include at least 1 special symbol.';
+  if (/\s/.test(password)) return 'Password must not contain spaces.';
+  return null;
+}
+
+interface PasswordInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  required?: boolean;
+  autoFocus?: boolean;
+  autoComplete?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  showLeftIcon?: boolean;
+}
+
+const PasswordInput: React.FC<PasswordInputProps> = ({
+  value,
+  onChange,
+  placeholder,
+  required = true,
+  autoFocus = false,
+  autoComplete,
+  inputMode,
+  showLeftIcon = true,
+}) => {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className="relative">
+      {showLeftIcon && (
+        <Lock
+          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
+          size={18}
+        />
+      )}
+      <input
+        required={required}
+        autoFocus={autoFocus}
+        autoComplete={autoComplete}
+        inputMode={inputMode}
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className={`w-full ${
+          showLeftIcon ? 'pl-10' : 'pl-3.5'
+        } pr-12 py-3 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none transition-all text-sm text-zinc-900 placeholder:text-zinc-400`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide value' : 'Show value'}
+        className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-lg text-zinc-400 hover:text-[#EC691F] active:bg-zinc-100 transition-colors"
+      >
+        {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+      </button>
+    </div>
+  );
+};
+
+const PasswordChecklist: React.FC<{ password: string; confirmPassword?: string }> = ({
+  password,
+  confirmPassword,
+}) => {
+  const rules = getPasswordRules(password);
+  const showMatch = confirmPassword !== undefined && (password.length > 0 || confirmPassword.length > 0);
+  const matches = Boolean(password && password === confirmPassword);
+
+  return (
+    <div className="rounded-xl bg-[#FFF9F5] border border-[#FAD4BD] p-3 space-y-2">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-[#B8490D]">
+        Password Requirements
+      </p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {rules.map((r) => (
+          <div
+            key={r.id}
+            className={`flex items-center gap-1.5 text-[11px] font-medium ${
+              r.met ? 'text-emerald-700' : 'text-zinc-500'
+            }`}
+          >
+            {r.met ? (
+              <Check size={13} className="text-emerald-600 flex-shrink-0" />
+            ) : (
+              <Circle size={11} className="text-zinc-300 flex-shrink-0" />
+            )}
+            <span>{r.label}</span>
+          </div>
+        ))}
+      </div>
+      {showMatch && (
+        <div
+          className={`pt-1 border-t border-[#FAD4BD]/60 flex items-center gap-1.5 text-[11px] font-semibold ${
+            matches ? 'text-emerald-700' : 'text-zinc-500'
+          }`}
+        >
+          {matches ? (
+            <Check size={13} className="text-emerald-600 flex-shrink-0" />
+          ) : (
+            <Circle size={11} className="text-zinc-300 flex-shrink-0" />
+          )}
+          <span>{matches ? 'Passwords match' : 'Passwords must match'}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const [isLoading, setIsLoading] = useState(false);
@@ -75,6 +210,9 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const [resetCooldown, setResetCooldown] = useState(0);
   const [devOtpHint, setDevOtpHint] = useState('');
 
+  // Touch swipe ref for switching Student / Faculty tabs on Step 1
+  const touchStartX = useRef<number | null>(null);
+
   useEffect(() => {
     if (resetCooldown <= 0) return;
     const t = setTimeout(() => setResetCooldown((c) => Math.max(0, c - 1)), 1000);
@@ -114,7 +252,22 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     setError('');
   };
 
-  // Direct "Sign in with Google" (Firebase)
+  const handleCardTouchStart = (e: React.TouchEvent) => {
+    if (stage !== 'STEP1' || roleTab === 'ADMIN') return;
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const handleCardTouchEnd = (e: React.TouchEvent) => {
+    if (stage !== 'STEP1' || roleTab === 'ADMIN' || touchStartX.current === null) return;
+    const endX = e.changedTouches[0]?.clientX ?? touchStartX.current;
+    const diff = endX - touchStartX.current;
+    touchStartX.current = null;
+    if (Math.abs(diff) < 60) return;
+    if (diff < 0 && roleTab === 'STUDENT') resetToStep1('FACULTY');
+    else if (diff > 0 && roleTab === 'FACULTY') resetToStep1('STUDENT');
+  };
+
+  // Direct "Sign in with Google"
   const handleDirectGoogleSignIn = async () => {
     setError('');
     setSuccessMsg('');
@@ -132,7 +285,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
         setStudentProfile((p) => ({ ...p, name: p.name || res.googleName || '' }));
       }
       setSuccessMsg(
-        `Google verified (${res.googleEmail || g.email}). Verify your Roll Number / Faculty ID below to finish linking.`
+        `Google verified (${res.googleEmail || g.email}). Enter your ID below to finish linking.`
       );
     } catch (err: any) {
       setError(err.message || 'Google Sign-In failed.');
@@ -141,7 +294,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     }
   };
 
-  // Link Google during Step 2B (First-Time Setup)
+  // Link Google during Step 2
   const handleLinkGoogleInSetup = async () => {
     setError('');
     setIsLoading(true);
@@ -191,7 +344,6 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
         return;
       }
 
-      // STUDENT
       const res = await api.verifyRegistry({
         mode: 'STUDENT',
         rollNumber: rollNumber.trim().toUpperCase(),
@@ -256,8 +408,9 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     if (!stepInfo) return;
     setError('');
 
-    if (personalPassword.length < 6) {
-      setError('Password must be at least 6 characters.');
+    const pwdError = getPasswordValidationError(personalPassword);
+    if (pwdError) {
+      setError(pwdError);
       return;
     }
     if (personalPassword !== confirmPassword) {
@@ -265,16 +418,13 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
       return;
     }
     if (!googleIdToken) {
-      setError('Please click "Verify Gmail with Google" before finishing setup.');
+      setError('Please verify your Gmail account before completing setup.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const profile =
-        stepInfo.accountType === 'FACULTY'
-          ? facultyProfile
-          : studentProfile;
+      const profile = stepInfo.accountType === 'FACULTY' ? facultyProfile : studentProfile;
       const res = await api.setupAccount({
         stepToken: stepInfo.stepToken,
         password: personalPassword,
@@ -291,7 +441,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     }
   };
 
-  // Forgot Password Step 1 -> Send OTP via Google Gmail API
+  // Forgot Password Step 1
   const handleForgotRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -313,16 +463,17 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     }
   };
 
-  // Forgot Password Step 2 -> Verify OTP & Set New Password
+  // Forgot Password Step 2
   const handleForgotVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     if (resetOtp.trim().length !== 6) {
-      setError('Enter the 6-digit OTP sent to your Gmail.');
+      setError('Enter the 6-digit OTP sent to your email.');
       return;
     }
-    if (resetNewPassword.length < 6) {
-      setError('New password must be at least 6 characters.');
+    const pwdError = getPasswordValidationError(resetNewPassword);
+    if (pwdError) {
+      setError(pwdError);
       return;
     }
     if (resetNewPassword !== resetConfirmPassword) {
@@ -383,44 +534,47 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   };
 
   const inputCls =
-    'w-full pl-10 pr-4 py-3 rounded-xl bg-gray-50 border-2 border-gray-100 focus:bg-white focus:border-indigo-500 outline-none transition-colors text-sm';
+    'w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none transition-all text-sm text-zinc-900 placeholder:text-zinc-400';
+
+  const plainInputCls =
+    'w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition-all';
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-50 to-blue-100 p-4 font-sans">
-      <div className="w-full max-w-md">
-        <div className="bg-white p-8 rounded-3xl shadow-2xl mb-6 border border-white/50 relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-50 rounded-full -mr-10 -mt-10 blur-2xl" />
-          <div className="absolute bottom-0 left-0 w-32 h-32 bg-blue-50 rounded-full -ml-10 -mb-10 blur-2xl" />
+    <div className="min-h-[100dvh] flex flex-col bg-white font-sans">
+      {/* Top Orange Hero Band — aligns seamlessly below notification panel */}
+      <div className="bg-[#EC691F] text-white pt-[calc(var(--sat)+1.5rem)] pb-14 px-5 flex flex-col items-center text-center shadow-sm">
+        <div className="w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-2xl flex items-center justify-center mb-3 shadow-md overflow-hidden p-1">
+          <img src="/logo.png" alt="C-web Logo" className="w-full h-full object-cover rounded-xl" />
+        </div>
+        <h1 className="text-3xl font-black tracking-tight app-logo text-white">C-web</h1>
+        <p className="text-[11px] text-white/85 font-bold uppercase tracking-[0.2em] mt-1">
+          {stage.startsWith('FORGOT')
+            ? 'Password Recovery'
+            : roleTab === 'ADMIN'
+              ? 'Admin Portal'
+              : roleTab === 'FACULTY'
+                ? 'Faculty Portal'
+                : 'Student Portal'}
+        </p>
+      </div>
 
-          {/* Header */}
-          <div className="text-center mb-6 relative z-10">
-            <div className="w-20 h-20 bg-white rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xl shadow-indigo-100 overflow-hidden">
-              <img src="/logo.png" alt="C-web Logo" className="w-full h-full object-cover" />
-            </div>
-            <h1 className="text-3xl font-black text-gray-900 tracking-tight mb-1 app-logo">
-              C-<span className="text-indigo-600">web</span>
-            </h1>
-            <p className="text-xs text-gray-400 font-bold uppercase tracking-[0.2em]">
-              {stage.startsWith('FORGOT')
-                ? 'Password Recovery (Gmail API)'
-                : roleTab === 'ADMIN'
-                  ? 'Admin Gateway'
-                  : roleTab === 'FACULTY'
-                    ? 'Faculty Auth Gateway'
-                    : 'Student Auth Gateway'}
-            </p>
-          </div>
-
+      {/* Main White Card Container */}
+      <div className="flex-1 flex flex-col items-center px-3 sm:px-4 -mt-8 pb-[calc(1.5rem+var(--sab))]">
+        <div
+          onTouchStart={handleCardTouchStart}
+          onTouchEnd={handleCardTouchEnd}
+          className="w-full max-w-md bg-white p-5 sm:p-7 rounded-3xl shadow-lg border border-zinc-200/80"
+        >
           {/* Role Switcher on Step 1 */}
           {stage === 'STEP1' && roleTab !== 'ADMIN' && (
-            <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-2xl mb-5 relative z-10">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-zinc-100 rounded-2xl mb-5">
               <button
                 type="button"
                 onClick={() => resetToStep1('STUDENT')}
-                className={`py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
+                className={`min-h-[42px] py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
                   roleTab === 'STUDENT'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
+                    ? 'bg-[#EC691F] text-white shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <GraduationCap size={16} /> Student
@@ -428,10 +582,10 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               <button
                 type="button"
                 onClick={() => resetToStep1('FACULTY')}
-                className={`py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
+                className={`min-h-[42px] py-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
                   roleTab === 'FACULTY'
-                    ? 'bg-white text-indigo-700 shadow-sm'
-                    : 'text-gray-500 hover:text-gray-700'
+                    ? 'bg-[#EC691F] text-white shadow-sm'
+                    : 'text-zinc-600 hover:text-zinc-900'
                 }`}
               >
                 <Briefcase size={16} /> Faculty
@@ -440,14 +594,14 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
           )}
 
           {error && (
-            <div className="mb-4 p-3.5 bg-red-50 border border-red-100 text-red-600 text-xs font-medium rounded-xl flex items-center gap-2.5 relative z-10">
+            <div className="mb-4 p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs font-medium rounded-xl flex items-center gap-2.5">
               <ShieldCheck size={18} className="flex-shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           {successMsg && (
-            <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium rounded-xl flex items-center gap-2.5 relative z-10">
+            <div className="mb-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium rounded-xl flex items-center gap-2.5">
               <CheckCircle2 size={18} className="flex-shrink-0" />
               <span>{successMsg}</span>
             </div>
@@ -455,30 +609,44 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
           {/* ===================== STAGE: STEP 1 ===================== */}
           {stage === 'STEP1' && (
-            <div className="space-y-4 relative z-10">
+            <div className="space-y-4">
               {roleTab !== 'ADMIN' && (
                 <>
                   <button
                     type="button"
                     onClick={handleDirectGoogleSignIn}
                     disabled={isLoading}
-                    className="w-full py-3 px-4 rounded-xl border-2 border-gray-200 hover:border-indigo-300 hover:bg-indigo-50/40 bg-white font-bold text-sm text-gray-700 flex items-center justify-center gap-2.5 transition-all shadow-sm"
+                    className="w-full min-h-[48px] py-3 px-4 rounded-xl border border-zinc-200 hover:border-[#EC691F] hover:bg-[#FFF9F5] bg-white font-bold text-sm text-zinc-800 flex items-center justify-center gap-2.5 transition-all shadow-sm"
                   >
-                    <svg className="w-5 h-5" viewBox="0 0 24 24">
-                      <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
-                      <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                      <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                      <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                    <svg className="w-5 h-5 flex-shrink-0" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
                     </svg>
-                    {googleEmail ? `Google Verified (${googleEmail})` : 'Sign in with Google'}
+                    <span className="truncate">
+                      {googleEmail ? `Google Verified (${googleEmail})` : 'Sign in with Google'}
+                    </span>
                   </button>
 
                   <div className="flex items-center gap-3">
-                    <div className="flex-1 h-px bg-gray-200" />
-                    <span className="text-[11px] font-bold uppercase text-gray-400">
-                      Or verify ID (Page 1 of 2)
+                    <div className="flex-1 h-px bg-zinc-200" />
+                    <span className="text-[11px] font-bold uppercase text-zinc-400">
+                      Or verify ID (Step 1 of 2)
                     </span>
-                    <div className="flex-1 h-px bg-gray-200" />
+                    <div className="flex-1 h-px bg-zinc-200" />
                   </div>
                 </>
               )}
@@ -487,68 +655,74 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 {roleTab === 'ADMIN' ? (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         Admin Email
                       </label>
                       <div className="relative">
-                        <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                        <UserIcon
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                          size={18}
+                        />
                         <input
                           required
                           type="email"
+                          autoComplete="email"
                           value={adminEmail}
                           onChange={(e) => setAdminEmail(e.target.value)}
-                          placeholder="admin@college.edu"
+                          placeholder="XXXX@domain.edu"
                           className={inputCls}
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         Admin Password
                       </label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                        <input
-                          required
-                          type="password"
-                          value={adminPassword}
-                          onChange={(e) => setAdminPassword(e.target.value)}
-                          placeholder="Password"
-                          className={inputCls}
-                        />
-                      </div>
+                      <PasswordInput
+                        value={adminPassword}
+                        onChange={setAdminPassword}
+                        placeholder="Enter password"
+                        autoComplete="current-password"
+                      />
                     </div>
                   </>
                 ) : roleTab === 'FACULTY' ? (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         Faculty Name
                       </label>
                       <div className="relative">
-                        <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                        <UserIcon
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                          size={18}
+                        />
                         <input
                           required
                           type="text"
                           value={facultyName}
                           onChange={(e) => setFacultyName(e.target.value)}
-                          placeholder="e.g. Dr. Sample Faculty"
+                          placeholder="e.g. Dr. XXXX"
                           className={inputCls}
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         Faculty ID
                       </label>
                       <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                        <KeyRound
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                          size={18}
+                        />
                         <input
                           required
                           type="text"
+                          autoCapitalize="characters"
                           value={facultyId}
                           onChange={(e) => setFacultyId(e.target.value)}
-                          placeholder="e.g. FAC001"
+                          placeholder="e.g. FACXXXX"
                           className={inputCls}
                         />
                       </div>
@@ -557,36 +731,35 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 ) : (
                   <>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         Roll Number
                       </label>
                       <div className="relative">
-                        <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                        <UserIcon
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                          size={18}
+                        />
                         <input
                           required
                           type="text"
+                          autoCapitalize="characters"
                           value={rollNumber}
                           onChange={(e) => setRollNumber(e.target.value)}
-                          placeholder="e.g. 24KN1A6164"
+                          placeholder="e.g. XXXXXXXXXX"
                           className={inputCls}
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                         AAPAR ID
                       </label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                        <input
-                          required
-                          type="password"
-                          value={aaparId}
-                          onChange={(e) => setAaparId(e.target.value)}
-                          placeholder="12-digit AAPAR ID"
-                          className={inputCls}
-                        />
-                      </div>
+                      <PasswordInput
+                        value={aaparId}
+                        onChange={setAaparId}
+                        placeholder="XXXXXXXXXXXX"
+                        inputMode="numeric"
+                      />
                     </div>
                   </>
                 )}
@@ -594,11 +767,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 <button
                   type="submit"
                   disabled={isLoading}
-                  className={`w-full text-white font-bold py-3.5 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 ${
-                    roleTab === 'ADMIN'
-                      ? 'bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200'
-                      : 'bg-indigo-600 hover:bg-indigo-700 shadow-indigo-200'
-                  }`}
+                  className="w-full min-h-[48px] bg-[#EC691F] hover:bg-[#D35814] active:bg-[#B8490D] text-white font-bold py-3.5 rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2"
                 >
                   {isLoading ? (
                     <Loader2 className="animate-spin" size={20} />
@@ -612,11 +781,11 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 </button>
               </form>
 
-              <div className="pt-2 flex items-center justify-between text-xs">
+              <div className="pt-2 flex items-center justify-between gap-2 text-xs">
                 <button
                   type="button"
                   onClick={openForgotPassword}
-                  className="font-bold text-indigo-600 hover:text-indigo-700"
+                  className="min-h-[36px] font-bold text-[#EC691F] hover:text-[#D35814]"
                 >
                   Forgot Password?
                 </button>
@@ -624,7 +793,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   <button
                     type="button"
                     onClick={() => resetToStep1('STUDENT')}
-                    className="font-bold text-gray-500 hover:text-gray-700"
+                    className="min-h-[36px] font-bold text-zinc-600 hover:text-zinc-900"
                   >
                     Back to Student / Faculty
                   </button>
@@ -632,9 +801,9 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   <button
                     type="button"
                     onClick={() => resetToStep1('ADMIN')}
-                    className="font-bold text-emerald-600 hover:text-emerald-700 flex items-center gap-1"
+                    className="min-h-[36px] font-bold text-zinc-700 hover:text-[#EC691F] flex items-center gap-1"
                   >
-                    <ShieldCheck size={14} /> Admin Sign In
+                    <ShieldCheck size={14} className="text-[#EC691F]" /> Admin Sign In
                   </button>
                 )}
               </div>
@@ -643,35 +812,32 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
           {/* ===================== STAGE: STEP 2A (PASSWORD LOGIN) ===================== */}
           {stage === 'STEP2_LOGIN' && stepInfo && (
-            <form onSubmit={handleStep2LoginSubmit} className="space-y-4 relative z-10">
-              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center gap-3">
-                <CheckCircle2 size={20} className="text-emerald-600 flex-shrink-0" />
+            <form onSubmit={handleStep2LoginSubmit} className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-[#FFF4EC] border border-[#FAD4BD] flex items-center gap-3">
+                <CheckCircle2 size={20} className="text-[#EC691F] flex-shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-emerald-800 uppercase">
-                    Page 2 of 2 — Identity Verified
+                  <p className="text-xs font-extrabold text-[#B8490D] uppercase">
+                    Step 2 of 2 — Identity Verified
                   </p>
-                  <p className="text-xs text-emerald-700 truncate">
-                    {stepInfo.suggestedName ? `${stepInfo.suggestedName} (${stepInfo.accountKey})` : stepInfo.accountKey}
+                  <p className="text-xs text-zinc-700 truncate">
+                    {stepInfo.suggestedName
+                      ? `${stepInfo.suggestedName} (${stepInfo.accountKey})`
+                      : stepInfo.accountKey}
                   </p>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   Enter Your Password
                 </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                  <input
-                    required
-                    autoFocus
-                    type="password"
-                    value={personalPassword}
-                    onChange={(e) => setPersonalPassword(e.target.value)}
-                    placeholder="Personal account password"
-                    className={inputCls}
-                  />
-                </div>
+                <PasswordInput
+                  autoFocus
+                  value={personalPassword}
+                  onChange={setPersonalPassword}
+                  placeholder="Enter your password"
+                  autoComplete="current-password"
+                />
               </div>
 
               {!stepInfo.hasGoogleLinked && (
@@ -679,18 +845,18 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   type="button"
                   onClick={handleLinkGoogleInSetup}
                   disabled={isLoading}
-                  className="w-full py-2.5 px-3 rounded-xl border border-indigo-200 bg-indigo-50/60 text-indigo-700 text-xs font-bold flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] py-2.5 px-3 rounded-xl border border-[#FAD4BD] bg-[#FFF4EC] text-[#B8490D] text-xs font-bold flex items-center justify-center gap-2"
                 >
                   {googleEmail
                     ? `✓ Ready to link ${googleEmail}`
-                    : 'Optional: Link Google Account (for quick sign-in)'}
+                    : 'Optional: Link Google Account'}
                 </button>
               )}
 
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-lg flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold shadow-sm flex items-center justify-center gap-2"
               >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Sign In Securely'}
               </button>
@@ -699,14 +865,14 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 <button
                   type="button"
                   onClick={() => resetToStep1()}
-                  className="font-bold text-gray-500 hover:text-gray-700 flex items-center gap-1"
+                  className="min-h-[36px] font-bold text-zinc-600 hover:text-zinc-900 flex items-center gap-1"
                 >
                   <ArrowLeft size={14} /> Back
                 </button>
                 <button
                   type="button"
                   onClick={openForgotPassword}
-                  className="font-bold text-indigo-600 hover:text-indigo-700"
+                  className="min-h-[36px] font-bold text-[#EC691F] hover:text-[#D35814]"
                 >
                   Forgot Password?
                 </button>
@@ -716,14 +882,14 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
           {/* ===================== STAGE: STEP 2B (FIRST-TIME PASSWORD + GOOGLE LINK) ===================== */}
           {stage === 'STEP2_SETUP' && stepInfo && (
-            <form onSubmit={handleStep2SetupSubmit} className="space-y-3.5 relative z-10">
-              <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center gap-3">
-                <CheckCircle2 size={20} className="text-indigo-600 flex-shrink-0" />
-                <div>
-                  <p className="text-xs font-extrabold text-indigo-900 uppercase">
-                    Page 2 of 2 — Set Password &amp; Link Google
+            <form onSubmit={handleStep2SetupSubmit} className="space-y-3.5">
+              <div className="p-3.5 rounded-2xl bg-[#FFF4EC] border border-[#FAD4BD] flex items-center gap-3">
+                <CheckCircle2 size={20} className="text-[#EC691F] flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[#B8490D] uppercase">
+                    Step 2 of 2 — Complete Account Setup
                   </p>
-                  <p className="text-xs text-indigo-700">
+                  <p className="text-xs text-zinc-700 truncate">
                     Verified: <strong>{stepInfo.accountKey}</strong>
                   </p>
                 </div>
@@ -732,7 +898,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               {stepInfo.accountType === 'STUDENT' ? (
                 <>
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                       Full Name *
                     </label>
                     <input
@@ -740,19 +906,19 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                       type="text"
                       value={studentProfile.name}
                       onChange={(e) => setStudentProfile({ ...studentProfile, name: e.target.value })}
-                      placeholder="Student Full Name"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none focus:border-indigo-500"
+                      placeholder="Enter your full name"
+                      className={plainInputCls}
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                         Branch
                       </label>
                       <select
                         value={studentProfile.branch}
                         onChange={(e) => setStudentProfile({ ...studentProfile, branch: e.target.value })}
-                        className="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none"
+                        className={plainInputCls}
                       >
                         <option value="CSE">CSE</option>
                         <option value="ECE">ECE</option>
@@ -766,13 +932,13 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                      <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                         Year
                       </label>
                       <select
                         value={studentProfile.year}
                         onChange={(e) => setStudentProfile({ ...studentProfile, year: e.target.value })}
-                        className="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none"
+                        className={plainInputCls}
                       >
                         <option value="1st">1st Year</option>
                         <option value="2nd">2nd Year</option>
@@ -783,103 +949,103 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                       Mobile Number *
                     </label>
                     <input
                       required
                       type="tel"
+                      inputMode="tel"
                       value={studentProfile.mobile}
                       onChange={(e) => setStudentProfile({ ...studentProfile, mobile: e.target.value })}
-                      placeholder="10-digit mobile number"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none focus:border-indigo-500"
+                      placeholder="XXXXXXXXXX"
+                      className={plainInputCls}
                     />
                   </div>
                 </>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                       Designation
                     </label>
                     <select
                       value={facultyProfile.designation}
                       onChange={(e) => setFacultyProfile({ ...facultyProfile, designation: e.target.value })}
-                      className="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none"
+                      className={plainInputCls}
                     >
                       {FACULTY_DESIGNATIONS.map((d) => (
-                        <option key={d} value={d}>{d}</option>
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                    <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                       Department
                     </label>
                     <input
                       type="text"
                       value={facultyProfile.department}
                       onChange={(e) => setFacultyProfile({ ...facultyProfile, department: e.target.value })}
-                      className="w-full px-3 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none"
+                      className={plainInputCls}
                     />
                   </div>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                     Create Password *
                   </label>
-                  <input
-                    required
-                    type="password"
-                    minLength={6}
+                  <PasswordInput
                     value={personalPassword}
-                    onChange={(e) => setPersonalPassword(e.target.value)}
-                    placeholder="Min 6 chars"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none focus:border-indigo-500"
+                    onChange={setPersonalPassword}
+                    placeholder="Min 8 chars (A-Z, a-z, 0-9, symbol)"
+                    autoComplete="new-password"
+                    showLeftIcon={false}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                  <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                     Confirm Password *
                   </label>
-                  <input
-                    required
-                    type="password"
-                    minLength={6}
+                  <PasswordInput
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repeat password"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm outline-none focus:border-indigo-500"
+                    onChange={setConfirmPassword}
+                    placeholder="Re-enter password"
+                    autoComplete="new-password"
+                    showLeftIcon={false}
                   />
                 </div>
+                <PasswordChecklist password={personalPassword} confirmPassword={confirmPassword} />
               </div>
 
               <button
                 type="button"
                 onClick={handleLinkGoogleInSetup}
                 disabled={isLoading}
-                className={`w-full py-2.5 px-4 rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
+                className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
                   googleIdToken
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                    : 'border-indigo-200 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-50'
+                    : 'border-[#FAD4BD] bg-[#FFF4EC] text-[#B8490D] hover:bg-[#FFE8D6]'
                 }`}
               >
                 {googleIdToken ? (
                   <>
-                    <CheckCircle2 size={16} /> Gmail Verified: {googleEmail}
+                    <CheckCircle2 size={16} /> Verified: {googleEmail}
                   </>
                 ) : (
-                  'Step 2: Verify Gmail with Google *'
+                  'Verify Gmail with Google *'
                 )}
               </button>
 
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-lg flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold shadow-sm flex items-center justify-center gap-2"
               >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Complete Setup & Sign In'}
               </button>
@@ -887,29 +1053,28 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               <button
                 type="button"
                 onClick={() => resetToStep1()}
-                className="text-xs font-bold text-gray-500 hover:text-gray-700 flex items-center gap-1"
+                className="min-h-[36px] text-xs font-bold text-zinc-600 hover:text-zinc-900 flex items-center gap-1"
               >
-                <ArrowLeft size={14} /> Back to Page 1
+                <ArrowLeft size={14} /> Back to Step 1
               </button>
             </form>
           )}
 
           {/* ===================== STAGE: FORGOT PASSWORD REQUEST ===================== */}
           {stage === 'FORGOT_REQUEST' && (
-            <form onSubmit={handleForgotRequest} className="space-y-4 relative z-10">
-              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                Enter your account ID or verified Gmail. We will send a reset OTP via the{' '}
-                <strong>Google Gmail API</strong>.
+            <form onSubmit={handleForgotRequest} className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-[#FFF4EC] border border-[#FAD4BD] text-xs text-zinc-700">
+                Enter your account ID or registered email address to receive a 6-digit password reset code.
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   Account Type
                 </label>
                 <select
                   value={resetRole}
                   onChange={(e) => setResetRole(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 border-2 border-gray-100 text-sm outline-none"
+                  className={plainInputCls}
                 >
                   <option value="STUDENT">Student</option>
                   <option value="FACULTY">Faculty</option>
@@ -918,15 +1083,18 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   {resetRole === 'ADMIN'
                     ? 'Admin Email'
                     : resetRole === 'FACULTY'
-                      ? 'Faculty ID or Verified Gmail'
-                      : 'Roll Number or Verified Gmail'}
+                      ? 'Faculty ID or Verified Email'
+                      : 'Roll Number or Verified Email'}
                 </label>
                 <div className="relative">
-                  <UserIcon className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                  <UserIcon
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                    size={18}
+                  />
                   <input
                     required
                     type="text"
@@ -934,10 +1102,10 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     onChange={(e) => setResetIdentifier(e.target.value)}
                     placeholder={
                       resetRole === 'ADMIN'
-                        ? 'admin@college.edu'
+                        ? 'XXXX@domain.edu'
                         : resetRole === 'FACULTY'
-                          ? 'FAC001 or faculty@gmail.com'
-                          : '24KN1A6164 or you@gmail.com'
+                          ? 'FACXXXX or name@gmail.com'
+                          : 'XXXXXXXXXX or name@gmail.com'
                     }
                     className={inputCls}
                   />
@@ -947,7 +1115,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-lg flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold shadow-sm flex items-center justify-center gap-2"
               >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Send Reset OTP'}
               </button>
@@ -955,7 +1123,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               <button
                 type="button"
                 onClick={() => resetToStep1()}
-                className="text-xs font-bold text-gray-500 hover:text-gray-700 flex items-center gap-1"
+                className="min-h-[36px] text-xs font-bold text-zinc-600 hover:text-zinc-900 flex items-center gap-1"
               >
                 <ArrowLeft size={14} /> Back to Login
               </button>
@@ -964,25 +1132,26 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
           {/* ===================== STAGE: FORGOT PASSWORD VERIFY ===================== */}
           {stage === 'FORGOT_VERIFY' && (
-            <form onSubmit={handleForgotVerify} className="space-y-4 relative z-10">
-              <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-100 text-center">
-                <p className="text-xs font-bold text-indigo-900 uppercase">Reset OTP Sent</p>
-                <p className="text-xs text-indigo-700 mt-0.5">
+            <form onSubmit={handleForgotVerify} className="space-y-4">
+              <div className="p-3.5 rounded-2xl bg-[#FFF4EC] border border-[#FAD4BD] text-center">
+                <p className="text-xs font-bold text-[#B8490D] uppercase">Reset OTP Sent</p>
+                <p className="text-xs text-zinc-700 mt-0.5">
                   Check <strong className="font-mono">{resetMaskedEmail}</strong>
                 </p>
                 {devOtpHint && (
-                  <p className="text-[11px] font-mono text-amber-700 mt-1">
-                    Dev OTP: {devOtpHint}
-                  </p>
+                  <p className="text-[11px] font-mono text-[#B8490D] mt-1">Dev OTP: {devOtpHint}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
-                  6-Digit Gmail OTP
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
+                  6-Digit Verification OTP
                 </label>
                 <div className="relative">
-                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                  <KeyRound
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400"
+                    size={18}
+                  />
                   <input
                     required
                     type="text"
@@ -990,53 +1159,46 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     maxLength={6}
                     value={resetOtp}
                     onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))}
-                    placeholder="123456"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-gray-50 border-2 border-gray-100 focus:bg-white focus:border-indigo-500 outline-none tracking-[0.4em] font-mono text-lg text-center"
+                    placeholder="XXXXXX"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none tracking-[0.4em] font-mono text-lg text-center text-zinc-900"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   New Password
                 </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                  <input
-                    required
-                    type="password"
-                    minLength={6}
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    className={inputCls}
-                  />
-                </div>
+                <PasswordInput
+                  value={resetNewPassword}
+                  onChange={setResetNewPassword}
+                  placeholder="Min 8 chars (A-Z, a-z, 0-9, symbol)"
+                  autoComplete="new-password"
+                />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
+                <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   Confirm New Password
                 </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                  <input
-                    required
-                    type="password"
-                    minLength={6}
-                    value={resetConfirmPassword}
-                    onChange={(e) => setResetConfirmPassword(e.target.value)}
-                    placeholder="Repeat new password"
-                    className={inputCls}
-                  />
-                </div>
+                <PasswordInput
+                  value={resetConfirmPassword}
+                  onChange={setResetConfirmPassword}
+                  placeholder="Re-enter new password"
+                  autoComplete="new-password"
+                />
               </div>
+
+              <PasswordChecklist
+                password={resetNewPassword}
+                confirmPassword={resetConfirmPassword}
+              />
 
               <div className="flex items-center justify-between text-xs">
                 <button
                   type="button"
                   onClick={() => setStage('FORGOT_REQUEST')}
-                  className="font-bold text-gray-500 hover:text-gray-700 flex items-center gap-1"
+                  className="min-h-[36px] font-bold text-zinc-600 hover:text-zinc-900 flex items-center gap-1"
                 >
                   <ArrowLeft size={14} /> Back
                 </button>
@@ -1044,7 +1206,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   type="button"
                   disabled={resetCooldown > 0 || isLoading}
                   onClick={handleResendResetOtp}
-                  className="font-bold text-indigo-600 disabled:text-gray-400"
+                  className="min-h-[36px] font-bold text-[#EC691F] disabled:text-zinc-400"
                 >
                   {resetCooldown > 0 ? `Resend in ${resetCooldown}s` : 'Resend OTP'}
                 </button>
@@ -1053,16 +1215,12 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-lg flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold shadow-sm flex items-center justify-center gap-2"
               >
                 {isLoading ? <Loader2 className="animate-spin" size={20} /> : 'Reset Password'}
               </button>
             </form>
           )}
-        </div>
-
-        <div className="mt-6 text-center text-xs text-gray-400 font-medium relative z-10">
-          <p>Secured with Firebase Google Sign-In, Password Layer &amp; Gmail API Recovery</p>
         </div>
       </div>
     </div>

@@ -9,6 +9,15 @@ const config: CapacitorConfig = {
       skipNativeAuth: false,
       providers: ['google.com'],
     },
+    SystemBars: {
+      insetsHandling: 'css',
+      style: 'DARK',
+    },
+    StatusBar: {
+      overlaysWebView: true,
+      style: 'DARK',
+      backgroundColor: '#EC691F',
+    },
   },
 };
 
