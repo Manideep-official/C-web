@@ -9,7 +9,6 @@ import { CustomSelect } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
 import { PortalSidebarDrawer } from './PortalSidebarDrawer';
 import { ConfirmDialog } from './ConfirmDialog';
-import { getApiUrl } from '../services/api';
 import { isRemoteUrl } from '../services/persistence';
 import {
   Plus,
@@ -19,7 +18,6 @@ import {
   ExternalLink,
   X,
   BookOpen,
-  Share2,
   Menu,
   Layers,
 } from 'lucide-react';
@@ -166,15 +164,9 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
     setSettingsOpen(false);
   };
 
-  const copyVerifyLink = (cert: Certificate) => {
-    const url = `${getApiUrl() || window.location.origin}/verify/${cert.id}`;
-    navigator.clipboard?.writeText(url);
-    alert(`Verification link copied:\n${url}`);
-  };
-
   return (
     <div className="min-h-screen-safe bg-zinc-50/70 text-zinc-800 flex flex-col">
-      {/* Clean Header (Menu Sidebar + Brand + Quick Add) */}
+      {/* Clean Header (Menu Sidebar + Brand) */}
       <header className="bg-[#EC691F] text-white px-3.5 sm:px-8 pt-[calc(var(--sat)+0.75rem)] pb-3.5 flex items-center justify-between gap-2 shadow-sm sticky top-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
@@ -198,16 +190,6 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
             </p>
           </div>
         </div>
-
-        <button
-          onClick={() => {
-            setEditingRecord(null);
-            setModalOpen(true);
-          }}
-          className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold shadow-sm flex-shrink-0"
-        >
-          <Plus size={16} /> <span className="hidden sm:inline">Add Activity</span>
-        </button>
       </header>
 
       <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-5 pb-[calc(5.5rem+var(--sab))] space-y-5 flex-1">
@@ -325,13 +307,6 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                             <ExternalLink size={15} />
                           </a>
                         )}
-                        <button
-                          onClick={() => copyVerifyLink(cert)}
-                          className="p-2 rounded-lg bg-zinc-100 hover:bg-[#FFF4EC] text-zinc-600 hover:text-[#EC691F]"
-                          title="Copy Verification Link"
-                        >
-                          <Share2 size={15} />
-                        </button>
                       </div>
 
                       <div className="flex items-center gap-1.5">

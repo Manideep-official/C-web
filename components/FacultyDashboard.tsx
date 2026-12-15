@@ -13,7 +13,6 @@ import * as XLSX from 'xlsx';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
 
 interface FacultyDashboardProps {
   user: User;
@@ -660,19 +659,14 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     if (Capacitor.isNativePlatform()) {
       try {
         const base64 = XLSX.write(wb, { bookType: 'xlsx', type: 'base64' });
-        const result = await Filesystem.writeFile({
+        await Filesystem.writeFile({
           path: fileName,
           data: base64,
           directory: Directory.Documents,
         });
-        
-        await Share.share({
-          title: fileName,
-          url: result.uri,
-          dialogTitle: 'Save or Share Excel File',
-        });
+        alert(`Saved ${fileName} to Documents folder.`);
       } catch (err) {
-        console.error("Error saving/sharing Excel:", err);
+        console.error("Error saving Excel:", err);
         alert("Failed to save Excel file to device.");
       }
     } else {
@@ -746,12 +740,12 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         const reader = new FileReader();
         reader.onloadend = async () => {
           const base64 = String(reader.result || '').split(',')[1];
-          const res = await Filesystem.writeFile({
+          await Filesystem.writeFile({
             path: fileName,
             data: base64,
             directory: Directory.Documents,
           });
-          await Share.share({ title: fileName, url: res.uri });
+          alert(`Saved ${fileName} to Documents folder.`);
         };
         reader.readAsDataURL(blob);
       } else {

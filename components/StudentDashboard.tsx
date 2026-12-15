@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, Certificate, Attachment } from '../types';
-import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, WifiOff, Link as LinkIcon, Share2, RefreshCw, Menu, Layers } from 'lucide-react';
+import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, WifiOff, Link as LinkIcon, RefreshCw, Menu, Layers } from 'lucide-react';
 import { format, isSameMonth, compareDesc } from 'date-fns';
 import { setApiUrl, getApiUrl, api } from '../services/api'; 
 import { saveFileLocal } from '../services/persistence';
@@ -376,12 +376,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     }
 
     return { achievementLabel, linkLabel, organizerLabel };
-  };
-
-  const handleShare = (cert: Certificate) => {
-    const url = `${getApiUrl()}/verify/${cert.id}`;
-    navigator.clipboard.writeText(url);
-    alert(`Public verification link copied to clipboard!\n\n${url}`);
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -866,9 +860,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                 <ChevronLeft size={22} />
                             </button>
                             <div className="flex items-center gap-1.5 sm:gap-2 ml-auto">
-                                <button onClick={() => handleShare(selectedCert)} className="flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-xl text-xs font-bold text-white transition-colors" title="Copy Public Link">
-                                    <Share2 size={14} /> Share
-                                </button>
                                 <button onClick={() => openEditModal(selectedCert)} className="flex items-center gap-1 px-2.5 py-1.5 bg-white text-[#EC691F] hover:bg-[#FFF4EC] rounded-xl text-xs font-bold transition-colors shadow-sm">
                                     <Edit2 size={14} /> Edit
                                 </button>
