@@ -1,7 +1,5 @@
+import { User, Certificate, ActivityType } from './types';
 
-import { User, UserRole, Certificate } from './types';
-
-// Valid emails for login verification
 export const VALID_STUDENT_EMAILS = [
   'student1@college.edu',
   'student2@college.edu',
@@ -57,11 +55,143 @@ export const ACTIVITY_CATEGORIES = {
   ]
 };
 
-// Default Users — NO mock students. Only faculty/admin.
+export interface FacultyCategoryMeta {
+  type: ActivityType;
+  label: string;
+  slug: string;
+  dateLabel: string;
+  evidenceLabel: string;
+  titleLabel: string;
+  titlePlaceholder: string;
+}
+
+export const FACULTY_DESIGNATIONS = [
+  'Professor',
+  'Associate Professor',
+  'Assistant Professor',
+];
+
+export const FACULTY_ACTIVITY_CATEGORIES: FacultyCategoryMeta[] = [
+  {
+    type: ActivityType.JOURNAL_PUBLICATION,
+    label: 'Paper Publication in Journal / Conference',
+    slug: 'journal-publication',
+    dateLabel: 'Month & Year of Publication',
+    evidenceLabel: 'Upload Published Paper / Evidence',
+    titleLabel: 'Title of the Paper',
+    titlePlaceholder: 'Title of the paper',
+  },
+  {
+    type: ActivityType.PRESENTER_ATTENDEE,
+    label: 'Presenter / Attendee / Publication in Conference',
+    slug: 'presenter-attendee',
+    dateLabel: 'Date(s) of the Conference',
+    evidenceLabel: 'Upload Certificate (Proof of Participation) - PDF format only',
+    titleLabel: 'Title of the Conference',
+    titlePlaceholder: 'Name of the conference',
+  },
+  {
+    type: ActivityType.SEMINAR_ATTENDED,
+    label: 'Seminar attended',
+    slug: 'seminar-attended',
+    dateLabel: 'Activity Date',
+    evidenceLabel: 'Upload Published Paper / Evidence',
+    titleLabel: 'Seminar Topic',
+    titlePlaceholder: 'Enter title',
+  },
+  {
+    type: ActivityType.WORKSHOP_ATTENDED,
+    label: 'Workshop attended',
+    slug: 'workshop-attended',
+    dateLabel: 'Activity Date',
+    evidenceLabel: 'Upload Published Paper / Evidence',
+    titleLabel: 'Workshop Title',
+    titlePlaceholder: 'Enter title',
+  },
+  {
+    type: ActivityType.BOOKS_PUBLISHED,
+    label: 'Books Published',
+    slug: 'books-published',
+    dateLabel: 'Month & Year of Publication',
+    evidenceLabel: 'Upload Cover page of the Book',
+    titleLabel: 'Title of the Book',
+    titlePlaceholder: 'Main Book Title',
+  },
+  {
+    type: ActivityType.FDP_ATTENDED,
+    label: 'FDP attended',
+    slug: 'fdp-attended',
+    dateLabel: 'Event Duration Dates',
+    evidenceLabel: 'Upload FDP attended Certificate',
+    titleLabel: 'Title of the FDP',
+    titlePlaceholder: 'e.g. Deep Learning Applications',
+  },
+  {
+    type: ActivityType.PATENT,
+    label: 'Patent',
+    slug: 'patent',
+    dateLabel: 'Publication Date',
+    evidenceLabel: 'Upload Patent Certificate',
+    titleLabel: 'Title of the Patent',
+    titlePlaceholder: 'e.g. Smart Irrigation System',
+  },
+  {
+    type: ActivityType.BOOK_CHAPTER,
+    label: 'Book Chapter',
+    slug: 'book-chapter',
+    dateLabel: 'Month & Year of Publication',
+    evidenceLabel: 'Upload Published Book Chapter',
+    titleLabel: 'Title of the Book Chapter',
+    titlePlaceholder: 'Chapter Title',
+  },
+  {
+    type: ActivityType.ACHIEVEMENTS,
+    label: 'Achievements',
+    slug: 'achievements',
+    dateLabel: 'Date of Achievement',
+    evidenceLabel: 'Upload Achievement Evidence / Certificate',
+    titleLabel: 'Title of Achievement',
+    titlePlaceholder: 'e.g. Outstanding Faculty Award 2024',
+  },
+  {
+    type: ActivityType.NPTEL,
+    label: 'NPTEL',
+    slug: 'nptel',
+    dateLabel: 'Year & Month Cleared',
+    evidenceLabel: 'Upload NPTEL Certificate - Two certificates (Marks, Score)',
+    titleLabel: 'Name of the Course in NPTEL',
+    titlePlaceholder: 'e.g. Cloud Computing',
+  },
+  {
+    type: ActivityType.FDP_CONDUCTED,
+    label: 'FDP Conducted',
+    slug: 'fdp-conducted',
+    dateLabel: 'Event Duration Dates',
+    evidenceLabel: 'Upload FDP Brouchure / Completion Report',
+    titleLabel: 'Title of the FDP',
+    titlePlaceholder: 'e.g. Deep Learning Applications',
+  },
+  {
+    type: ActivityType.WORKSHOP_CONDUCTED,
+    label: 'Workshop Conducted',
+    slug: 'workshop-conducted',
+    dateLabel: 'Activity Date',
+    evidenceLabel: 'Upload Event Brouchure / Photos / Report',
+    titleLabel: 'Title of the Workshop',
+    titlePlaceholder: 'Practical Cyber Security',
+  },
+  {
+    type: ActivityType.SEMINAR_CONDUCTED,
+    label: 'Seminar Conducted',
+    slug: 'seminar-conducted',
+    dateLabel: 'Activity Date',
+    evidenceLabel: 'Upload Event Brouchure / Photos / Report',
+    titleLabel: 'Topic of the Seminar',
+    titlePlaceholder: 'Future of AI',
+  },
+];
+
 export const MOCK_USERS: User[] = [];
-
-// No pre-loaded certificates — fresh start
 export const INITIAL_CERTIFICATES: Certificate[] = [];
-
-export const OTP_CODE = "1234"; // Fixed OTP for demo
-export const DEFAULT_PASSKEY = "admin123"; // Fixed passkey
+export const OTP_CODE = "1234";
+export const DEFAULT_PASSKEY = "admin123";

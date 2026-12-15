@@ -317,7 +317,7 @@ async function getUserByVerifiedEmail(email, conn = pool) {
     return rows[0] || null;
 }
 
-async function isFirebaseUidClaimedByOtherUser(firebaseUid, excludeUserId) {
+async function isFirebaseUidClaimedByOtherUser(firebaseUid, excludeUserId, conn = pool) {
     if (!firebaseUid) return false;
     const [rows] = await conn.execute(
         'SELECT id FROM users WHERE firebase_uid = ? AND id <> ? LIMIT 1',
@@ -326,7 +326,8 @@ async function isFirebaseUidClaimedByOtherUser(firebaseUid, excludeUserId) {
     return rows.length > 0;
 }
 
-async function isEmailClaimedByOtherUser(email, excludeUserId) {
+async function isEmailClaimedByOtherUser(email, excludeUserId, conn = pool) {
+    if (!email) return false;
     const [rows] = await conn.execute(
         `SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND email_verified = TRUE AND id <> ? LIMIT 1`,
         [email, excludeUserId || '']

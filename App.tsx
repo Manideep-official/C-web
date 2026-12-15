@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Auth from './components/Auth';
 import { StudentDashboard } from './components/StudentDashboard';
+import { FacultyPortal } from './components/FacultyPortal';
 import FacultyDashboard from './components/FacultyDashboard';
 import { User, UserRole, Certificate, AuthState, AppNotification, Attachment } from './types';
 import { loadState, saveState, getBlobLocal, isRemoteUrl, isLocalUrl, saveFileLocal } from './services/persistence';
 import { api, getAuthToken, clearAuthToken } from './services/api';
+import { signOutFirebase } from './services/firebase';
 import {
   connectWebSocket,
   onSyncUpdate,
@@ -216,7 +218,7 @@ const App: React.FC = () => {
 
       for (const cert of certsRef.current) {
         if (cert.isDeleted) continue;
-        if (authStateRef.current.user?.role !== UserRole.FACULTY && cert.studentId !== currentUserId) {
+        if (authStateRef.current.user?.role !== UserRole.ADMIN && cert.studentId !== currentUserId) {
           continue;
         }
         const hasPendingLocal = (cert.attachments || []).some(att => isLocalUrl(att.url));
@@ -231,8 +233,8 @@ const App: React.FC = () => {
             if (!blob) return att;
 
             try {
-              const file = new File([blob], `upload_${att.id}`, { type: blob.type || 'image/jpeg' });
-              const result = await api.uploadFile(file, () => {});
+              const file = new File([blob], att.fileName || `upload_${att.id}`, { type: att.mimeType || blob.type || 'image/jpeg' });
+              const result = await api.uploadFile(file, () => {}, cert.categorySlug || cert.type || cert.category || 'general');
               if (result && isRemoteUrl(result.url)) {
                 updated = true;
                 filesUploaded++;
@@ -240,7 +242,7 @@ const App: React.FC = () => {
                 return { ...att, url: result.url, key: result.key };
               }
             } catch (e) {
-              console.warn('Background R2 upload failed for', att.id, e);
+              console.warn('Background B2 upload failed for', att.id, e);
             }
             return att;
           })
@@ -311,6 +313,7 @@ const App: React.FC = () => {
 
   const handleLogout = () => {
     clearAuthToken();
+    signOutFirebase();
     disconnectWebSocket();
     setAuthState({
       isAuthenticated: false,
@@ -350,8 +353,8 @@ const App: React.FC = () => {
     if (!navigator.onLine || !getAuthToken()) return;
 
     try {
-      const isFaculty = authStateRef.current.user?.role === UserRole.FACULTY;
-      if (isFaculty && previous && previous.verified !== updatedCert.verified) {
+      const isAdmin = authStateRef.current.user?.role === UserRole.ADMIN;
+      if (isAdmin && previous && previous.verified !== updatedCert.verified) {
         const saved = await api.verifyCertificate(updatedCert.id, updatedCert.verified);
         setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
         return;
@@ -495,6 +498,18 @@ const App: React.FC = () => {
         <StudentDashboard
           user={authState.user}
           allUsers={users}
+          certificates={certificates}
+          onUpload={handleUploadCertificate}
+          onEdit={handleEditCertificate}
+          onDelete={handleDeleteCertificate}
+          onUpdateProfile={handleUpdateProfile}
+          onLogout={handleLogout}
+          onForceSync={handleForceSync}
+          isSyncing={isForceSyncing}
+        />
+      ) : authState.user.role === UserRole.FACULTY ? (
+        <FacultyPortal
+          user={authState.user}
           certificates={certificates}
           onUpload={handleUploadCertificate}
           onEdit={handleEditCertificate}

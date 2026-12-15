@@ -151,10 +151,12 @@ function uploadViaPresignedPut(
 
 function uploadViaBackendProxy(
   file: File,
+  category: string,
   onProgress: (percent: number) => void
-): Promise<{ url: string; id: string }> {
+): Promise<{ url: string; id: string; key?: string }> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
+    formData.append('category', category || 'general');
     formData.append('file', file);
 
     const xhr = new XMLHttpRequest();
@@ -175,7 +177,7 @@ function uploadViaBackendProxy(
           const resolvedUrl = response.url.startsWith('/')
             ? `${API_URL}${response.url}`
             : response.url;
-          resolve({ url: resolvedUrl, id: response.id });
+          resolve({ url: resolvedUrl, id: response.id, key: response.key });
         } catch (_) {
           reject(new Error('Upload response parse error'));
         }
@@ -189,28 +191,151 @@ function uploadViaBackendProxy(
   });
 }
 
+export interface VerifyRegistryResponse {
+  stepToken: string;
+  accountType: 'STUDENT' | 'FACULTY';
+  accountKey: string;
+  hasPassword: boolean;
+  hasGoogleLinked: boolean;
+  maskedEmail: string;
+  suggestedName: string;
+  department: string;
+  designation?: string;
+}
+
+export interface PasswordResetRequestResponse {
+  challengeId: string;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  devOtp?: string;
+}
+
 export const api = {
-  async loginSecure(
-    mode: 'ADMIN' | 'LOGIN' | 'REGISTER',
-    data: {
-      rollNumber?: string;
-      password?: string;
-      email?: string;
-      profile?: Partial<User>;
+  async verifyRegistry(payload: {
+    mode: 'STUDENT' | 'FACULTY';
+    rollNumber?: string;
+    aaparId?: string;
+    facultyId?: string;
+    name?: string;
+  }): Promise<VerifyRegistryResponse> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/verify-registry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Registry verification failed.'));
     }
-  ): Promise<{ user: User; token: string }> {
+    return res.json();
+  },
+
+  async loginWithPassword(payload: {
+    stepToken: string;
+    password: string;
+    firebaseIdToken?: string;
+  }): Promise<{ user: User; token: string }> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/login-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Incorrect password.'));
+    }
+    const data = await res.json();
+    if (data?.token) setAuthToken(data.token);
+    return data;
+  },
+
+  async setupAccount(payload: {
+    stepToken: string;
+    password: string;
+    firebaseIdToken: string;
+    profile?: Partial<User>;
+  }): Promise<{ user: User; token: string }> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/setup-account`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Account setup failed.'));
+    }
+    const data = await res.json();
+    if (data?.token) setAuthToken(data.token);
+    return data;
+  },
+
+  async loginWithGoogle(idToken: string): Promise<{
+    ok: boolean;
+    user?: User;
+    token?: string;
+    needsSetup?: boolean;
+    googleEmail?: string;
+    googleName?: string;
+    error?: string;
+  }> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/google`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.token) {
+      setAuthToken(data.token);
+      return { ok: true, user: data.user, token: data.token };
+    }
+    return {
+      ok: false,
+      needsSetup: Boolean(data?.needsSetup),
+      googleEmail: data?.googleEmail,
+      googleName: data?.googleName,
+      error: data?.error || 'Google Sign-In failed.',
+    };
+  },
+
+  async requestPasswordResetOtp(payload: {
+    role: 'STUDENT' | 'FACULTY' | 'ADMIN';
+    identifier: string;
+  }): Promise<PasswordResetRequestResponse> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/password-reset/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Failed to send reset OTP.'));
+    }
+    return res.json();
+  },
+
+  async verifyPasswordResetOtp(payload: {
+    challengeId: string;
+    otp: string;
+    newPassword: string;
+  }): Promise<{ reset: boolean; message: string }> {
+    const res = await fetchWithTimeout(`${API_URL}/auth/password-reset/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Failed to reset password.'));
+    }
+    return res.json();
+  },
+
+  async loginAdmin(email: string, password: string): Promise<{ user: User; token: string }> {
     const res = await fetchWithTimeout(`${API_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode, ...data }),
+      body: JSON.stringify({ mode: 'ADMIN', email, password }),
     });
     if (!res.ok) {
-      throw new Error(await parseErrorMessage(res, 'Backend authentication failed.'));
+      throw new Error(await parseErrorMessage(res, 'Admin authentication failed.'));
     }
     const payload = await res.json();
-    if (payload?.token) {
-      setAuthToken(payload.token);
-    }
+    if (payload?.token) setAuthToken(payload.token);
     return payload;
   },
 
@@ -266,7 +391,7 @@ export const api = {
       headers: authHeaders(true),
       body: JSON.stringify(cert),
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to create certificate'));
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to create record'));
     const data = await res.json();
     return normalizeCertificateUrls(data.certificate);
   },
@@ -277,7 +402,7 @@ export const api = {
       headers: authHeaders(true),
       body: JSON.stringify(cert),
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update certificate'));
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to update record'));
     const data = await res.json();
     return normalizeCertificateUrls(data.certificate);
   },
@@ -288,7 +413,7 @@ export const api = {
       headers: authHeaders(true),
       body: JSON.stringify({ verified }),
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to verify certificate'));
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to verify record'));
     const data = await res.json();
     return normalizeCertificateUrls(data.certificate);
   },
@@ -298,7 +423,7 @@ export const api = {
       method: 'DELETE',
       headers: authHeaders(false),
     });
-    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete certificate'));
+    if (!res.ok) throw new Error(await parseErrorMessage(res, 'Failed to delete record'));
   },
 
   async bulkImport(
@@ -322,9 +447,36 @@ export const api = {
     };
   },
 
+  async downloadBulkZip(params: {
+    role?: 'ALL' | 'STUDENT' | 'FACULTY';
+    category?: string;
+    verified?: 'all' | 'true' | 'false';
+    userId?: string;
+  }): Promise<Blob> {
+    const query = new URLSearchParams();
+    if (params.role && params.role !== 'ALL') query.set('role', params.role);
+    if (params.category && params.category !== 'ALL') query.set('category', params.category);
+    if (params.verified && params.verified !== 'all') query.set('verified', params.verified);
+    if (params.userId) query.set('userId', params.userId);
+
+    const res = await fetchWithTimeout(
+      `${API_URL}/admin/bulk-download?${query.toString()}`,
+      {
+        method: 'GET',
+        headers: authHeaders(false),
+      },
+      120000
+    );
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'No files found for bulk download.'));
+    }
+    return res.blob();
+  },
+
   async uploadFile(
     file: File,
-    onProgress: (percent: number) => void
+    onProgress: (percent: number) => void,
+    category = 'general'
   ): Promise<{ url: string; id: string; key?: string }> {
     const contentType = file.type || 'image/jpeg';
     const presignRes = await fetchWithTimeout(`${API_URL}/uploads/presign`, {
@@ -334,6 +486,7 @@ export const api = {
         contentType,
         size: file.size,
         fileName: file.name,
+        category,
       }),
     });
 
@@ -362,6 +515,6 @@ export const api = {
       }
     }
 
-    return uploadViaBackendProxy(file, onProgress);
+    return uploadViaBackendProxy(file, category, onProgress);
   },
 };

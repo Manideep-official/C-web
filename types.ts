@@ -1,45 +1,67 @@
-
 export enum UserRole {
   STUDENT = 'STUDENT',
   FACULTY = 'FACULTY',
+  ADMIN = 'ADMIN',
 }
 
-// Removed CertificateType enum to support the extensive list of activities dynamically
+export enum ActivityType {
+  JOURNAL_PUBLICATION = 'JOURNAL_PUBLICATION',
+  PRESENTER_ATTENDEE = 'PRESENTER_ATTENDEE',
+  SEMINAR_ATTENDED = 'SEMINAR_ATTENDED',
+  WORKSHOP_ATTENDED = 'WORKSHOP_ATTENDED',
+  BOOKS_PUBLISHED = 'BOOKS_PUBLISHED',
+  FDP_ATTENDED = 'FDP_ATTENDED',
+  PATENT = 'PATENT',
+  BOOK_CHAPTER = 'BOOK_CHAPTER',
+  ACHIEVEMENTS = 'ACHIEVEMENTS',
+  NPTEL = 'NPTEL',
+  FDP_CONDUCTED = 'FDP_CONDUCTED',
+  WORKSHOP_CONDUCTED = 'WORKSHOP_CONDUCTED',
+  SEMINAR_CONDUCTED = 'SEMINAR_CONDUCTED',
+}
 
 export interface User {
   id: string;
   name: string;
   email: string;
+  emailVerified?: boolean;
   rollNumber: string;
+  facultyId?: string;
   role: UserRole;
   mobile?: string;
   department?: string;
+  designation?: string;
   year?: string;
-  branch?: string; // Added branch
+  branch?: string;
   bio?: string;
-  aaparId?: string; // Cached for offline login validation
+  aaparId?: string;
 }
 
 export interface Attachment {
   id: string;
   url: string;
-  type: 'image' | 'video';
+  type: 'image' | 'video' | 'document';
   key?: string;
+  fileName?: string;
+  mimeType?: string;
 }
 
 export interface Certificate {
   id: string;
   studentId: string;
+  ownerRole?: 'STUDENT' | 'FACULTY';
   title: string;
   organizer: string;
-  category: string; // New: Co-curricular vs Extracurricular
-  type: string; // Specific activity name
-  achievementLevel?: string; // New: Rank, Score, Position, etc.
-  referenceLink?: string; // New: Project URL, Paper Link, etc.
-  academicYear?: string; // New: 1st, 2nd, 3rd, 4th year
-  fromDate: string; // ISO Date string
-  toDate: string; // ISO Date string
+  category: string;
+  categorySlug?: string;
+  type: string;
+  achievementLevel?: string;
+  referenceLink?: string;
+  academicYear?: string;
+  fromDate: string;
+  toDate: string;
   description: string;
+  extraFields?: Record<string, any>;
   attachments: Attachment[];
   uploadDate: string;
   verified: boolean;

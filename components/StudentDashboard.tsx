@@ -511,7 +511,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
           if (!navigator.onLine) {
               return null; // Will be uploaded later by background sync
           }
-          const result = await api.uploadFile(file, () => {});
+          const category = formData.type || formData.category || 'general';
+          const result = await api.uploadFile(file, () => {}, category);
           return result;
       } catch (error) {
           console.error("Upload failed, will be retried by background sync", error);
