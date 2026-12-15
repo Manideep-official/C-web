@@ -66,21 +66,129 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html, body {
+html {
+  height: 100%;
+  background-color: #ffffff;
+  color: #18181b;
+}
+
+body {
+  min-height: 100%;
+  min-height: 100vh;
   min-height: 100dvh;
   background-color: #ffffff;
   color: #18181b;
   overflow-x: hidden;
-  overscroll-behavior-y: contain;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   touch-action: manipulation;
-}
-
-body {
   font-family: 'Inter', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   padding-left: var(--sal);
   padding-right: var(--sar);
+}
+
+.min-h-screen-safe {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.h-desktop-safe {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+@media (min-width: 768px) {
+  .h-desktop-safe {
+    height: 100vh;
+    height: 100dvh;
+  }
+}
+
+.modal-sheet-max {
+  max-height: 90vh;
+  max-height: 92dvh;
+}
+
+.dropdown-sheet-max {
+  max-height: 72vh;
+  max-height: 75dvh;
+}
+
+.viewer-media-max {
+  max-height: 78vh;
+  max-height: 80dvh;
+}
+
+/* Unique C-web Word Opening Splash Animation (CSS-only, Android 7–16 compatible) */
+@keyframes cwebLetterIn {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cwebDashExpand {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cwebBarSweep {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.3;
+  }
+  60% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.cweb-char {
+  display: inline-block;
+  opacity: 0;
+  animation: cwebLetterIn 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cweb-dash {
+  display: inline-block;
+  opacity: 0;
+  transform-origin: center;
+  animation: cwebDashExpand 420ms cubic-bezier(0.22, 1, 0.36, 1) 240ms forwards;
+}
+
+.cweb-sweep {
+  transform-origin: left center;
+  animation: cwebBarSweep 780ms cubic-bezier(0.22, 1, 0.36, 1) 320ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cweb-char,
+  .cweb-dash,
+  .cweb-sweep {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 button, a, select, input, textarea {

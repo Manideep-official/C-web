@@ -1,12 +1,14 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, Certificate, Attachment } from '../types';
-import { Upload, Award, LogOut, Search, Filter, Plus, X, Video, Settings, Calendar, Save, Edit2, Trash2, ChevronLeft, ChevronRight, Download, Loader2, CheckCircle2, AlertTriangle, WifiOff, Link as LinkIcon, Server, Users, Share2, Globe, FileSpreadsheet, RefreshCw, Trophy, Star, Zap } from 'lucide-react';
+import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, AlertTriangle, WifiOff, Link as LinkIcon, Share2, RefreshCw, Menu } from 'lucide-react';
 import { format, isSameMonth, compareDesc } from 'date-fns';
-import { api, setApiUrl, getApiUrl } from '../services/api'; 
+import { setApiUrl, getApiUrl, api } from '../services/api'; 
 import { saveFileLocal, isRemoteUrl } from '../services/persistence';
 import { ACTIVITY_CATEGORIES } from '../constants';
 import { CachedMedia } from './CachedMedia';
-import * as XLSX from 'xlsx';
+import { CustomSelect, SelectOption } from './CustomSelect';
+import { AboutOctoideModal, AboutOctoideInlineCard } from './AboutOctoide';
+import { PortalSidebarDrawer } from './PortalSidebarDrawer';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 
@@ -106,7 +108,24 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ attachments, onOpen, aspe
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUsers, certificates, onUpload, onEdit, onDelete, onUpdateProfile, onLogout, onForceSync, isSyncing }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [filterType, setFilterType] = useState<string>('ALL');
+
+  const categoryFilterOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [
+      { value: 'ALL', label: 'All Categories' },
+      { value: 'Co-curricular Activities', label: 'All Co-curricular', group: 'Sectors' },
+      { value: 'Extracurricular Activities', label: 'All Extra-curricular', group: 'Sectors' },
+    ];
+    ACTIVITY_CATEGORIES['Co-curricular Activities'].forEach((item) => {
+      opts.push({ value: item, label: item, group: 'Co-curricular Activities' });
+    });
+    ACTIVITY_CATEGORIES['Extracurricular Activities'].forEach((item) => {
+      opts.push({ value: item, label: item, group: 'Extracurricular Activities' });
+    });
+    return opts;
+  }, []);
   const [localSearch, setLocalSearch] = useState('');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   
@@ -180,15 +199,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     certToDelete,
     isModalOpen,
     isSettingsOpen,
+    isAboutOpen,
+    isSidebarOpen,
     selectedCertId,
     searchedUser
   });
 
   useEffect(() => {
     stateRef.current = {
-      viewingCert, certToDelete, isModalOpen, isSettingsOpen, selectedCertId, searchedUser
+      viewingCert, certToDelete, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser
     };
-  }, [viewingCert, certToDelete, isModalOpen, isSettingsOpen, selectedCertId, searchedUser]);
+  }, [viewingCert, certToDelete, isModalOpen, isSettingsOpen, isAboutOpen, isSidebarOpen, selectedCertId, searchedUser]);
 
   // Mobile Native Back Button Handling
   useEffect(() => {
@@ -198,8 +219,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       const s = stateRef.current;
       if (s.viewingCert) setViewingCert(null);
       else if (s.certToDelete) setCertToDelete(null);
+      else if (s.isAboutOpen) setIsAboutOpen(false);
       else if (s.isModalOpen) setIsModalOpen(false);
       else if (s.isSettingsOpen) setIsSettingsOpen(false);
+      else if (s.isSidebarOpen) setIsSidebarOpen(false);
       else if (s.selectedCertId) setSelectedCertId(null);
       else if (s.searchedUser) setSearchedUser(null);
       else {
@@ -309,73 +332,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     const url = `${getApiUrl()}/verify/${cert.id}`;
     navigator.clipboard.writeText(url);
     alert(`Public verification link copied to clipboard!\n\n${url}`);
-  };
-
-  const handleExportMyData = () => {
-    if (myCertificates.length === 0) {
-      alert('No certificates to export.');
-      return;
-    }
-
-    const sortedCerts = [...myCertificates].sort((a, b) => new Date(a.fromDate).getTime() - new Date(b.fromDate).getTime());
-
-    const rows = sortedCerts.map((cert, idx) => {
-      const fromDate = new Date(cert.fromDate);
-      const monthYear = format(fromDate, 'MMMM yyyy');
-      const verifyLink = `${getApiUrl()}/verify/${cert.id}`;
-
-      return {
-        'S.No': idx + 1,
-        'Title': cert.title,
-        'Category': cert.category || '',
-        'Activity Type': cert.type || '',
-        'Organizer / Platform': cert.organizer || '',
-        'Achievement / Rank': cert.achievementLevel || '',
-        'From Date': cert.fromDate ? format(new Date(cert.fromDate), 'dd-MM-yyyy') : '',
-        'To Date': cert.toDate ? format(new Date(cert.toDate), 'dd-MM-yyyy') : '',
-        'No. of Days': (cert.fromDate && cert.toDate) ? Math.max(1, Math.ceil((new Date(cert.toDate).getTime() - new Date(cert.fromDate).getTime()) / (1000 * 60 * 60 * 24)) + 1) : '',
-        'Month-Year': monthYear,
-        'Description': cert.description || '',
-        'Reference Link': cert.referenceLink || '',
-        'Verified': cert.verified ? 'Yes' : 'No',
-        'Upload Date': cert.uploadDate ? format(new Date(cert.uploadDate), 'dd-MM-yyyy HH:mm') : '',
-        'No. of Attachments': (cert.attachments || []).length,
-        'View All Media (Link)': verifyLink,
-      };
-    });
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-
-    // Auto-size columns
-    const colKeys = Object.keys(rows[0]);
-    ws['!cols'] = colKeys.map(key => {
-      let maxLen = key.length;
-      rows.forEach(row => {
-        const val = String((row as any)[key] || '');
-        if (val.length > maxLen) maxLen = val.length;
-      });
-      return { wch: Math.min(maxLen + 2, 60) };
-    });
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'My Certificates');
-
-    // Monthly summary sheet
-    const monthMap = new Map<string, number>();
-    rows.forEach(row => {
-      const my = row['Month-Year'];
-      if (my) monthMap.set(my, (monthMap.get(my) || 0) + 1);
-    });
-    const summaryRows = Array.from(monthMap.entries())
-      .sort((a, b) => new Date(a[0]).getTime() - new Date(b[0]).getTime())
-      .map(([month, count]) => ({ 'Month-Year': month, 'Total Certificates': count }));
-    summaryRows.push({ 'Month-Year': 'GRAND TOTAL', 'Total Certificates': rows.length });
-    const summaryWs = XLSX.utils.json_to_sheet(summaryRows);
-    summaryWs['!cols'] = [{ wch: 22 }, { wch: 22 }];
-    XLSX.utils.book_append_sheet(wb, summaryWs, 'Monthly Summary');
-
-    const safeName = user.rollNumber.replace(/[^a-zA-Z0-9]/g, '_');
-    XLSX.writeFile(wb, `${safeName}_${user.name.replace(/\s+/g, '_')}_Certificates.xlsx`);
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -615,59 +571,39 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   const dynamicLabels = getDynamicLabels(formData.type);
 
   return (
-    <div className="min-h-[100dvh] md:h-[100dvh] flex flex-col bg-white text-zinc-800 font-sans md:overflow-hidden">
+    <div className="min-h-screen-safe h-desktop-safe flex flex-col bg-white text-zinc-800 font-sans md:overflow-hidden">
       
-      {/* 1. HEADER (#EC691F Brand Bar + Safe Area Top) */}
+      {/* 1. CLEAN HEADER (Menu Sidebar + Brand + Search & Filter) */}
       <header className="bg-[#EC691F] text-white shadow-sm flex-shrink-0 z-30 px-3 sm:px-6 pt-[calc(var(--sat)+0.65rem)] pb-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 sticky top-0">
          <div className="flex items-center justify-between gap-2">
-           {/* Left: Logo */}
-           <div className="flex items-center gap-2.5 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity min-w-0" onClick={handleCloseDetail}>
-             <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center shadow-sm overflow-hidden p-0.5 flex-shrink-0">
-                 <img src="/logo.png" alt="Logo" className="w-full h-full object-cover rounded-lg" />
-             </div>
-             <div className="min-w-0">
-               <span className="font-black text-lg tracking-tight text-white app-logo block leading-none">C-web</span>
-               <span className="text-[10px] font-semibold text-white/80 block md:hidden truncate">{user.rollNumber}</span>
+           <div className="flex items-center gap-2.5 min-w-0">
+             <button
+               type="button"
+               onClick={() => setIsSidebarOpen(true)}
+               aria-label="Open Menu"
+               className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white flex-shrink-0 transition-colors"
+             >
+               <Menu size={20} />
+             </button>
+             <div className="flex items-center gap-2 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity min-w-0" onClick={handleCloseDetail}>
+               <div className="w-8 h-8 bg-white rounded-xl flex items-center justify-center shadow-sm overflow-hidden p-0.5 flex-shrink-0">
+                   <img src="/logo.png" alt="Logo" className="w-full h-full object-cover rounded-lg" />
+               </div>
+               <div className="min-w-0">
+                 <span className="font-black text-lg tracking-tight text-white app-logo block leading-none">C-web</span>
+                 <span className="text-[10px] font-semibold text-white/80 block md:hidden truncate">{user.rollNumber}</span>
+               </div>
              </div>
            </div>
 
-           {/* Right Actions (on mobile sits inline with logo, on desktop moves right) */}
-           <div className="flex items-center gap-1.5 flex-shrink-0 md:order-3">
-               {!isOnline && (
-                   <div className="flex items-center gap-1 px-2 py-1 bg-white/20 text-white text-[10px] font-bold rounded-full">
-                       <WifiOff size={12} /> <span className="hidden sm:inline">Offline</span>
-                   </div>
-               )}
-              
-              <button 
-                  onClick={handleExportMyData} 
-                  className="w-9 h-9 flex items-center justify-center text-white bg-white/15 hover:bg-white/25 rounded-xl transition-colors flex-shrink-0"
-                  title="Export My Certificates as Excel"
-              >
-                  <Download size={17} />
-              </button>
-
-              {onForceSync && (
-                  <button 
-                      onClick={() => onForceSync()} 
-                      disabled={isSyncing}
-                      className={`w-9 h-9 flex flex-shrink-0 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors ${isSyncing ? 'opacity-70 cursor-not-allowed' : ''}`}
-                      title="Sync data from server"
-                  >
-                      <RefreshCw size={17} className={isSyncing ? 'animate-spin' : ''} />
-                  </button>
-              )}
-
-              <button onClick={() => setIsSettingsOpen(true)} className="w-9 h-9 flex flex-shrink-0 items-center justify-center text-white bg-white/15 hover:bg-white/25 rounded-xl transition-colors" title="Settings">
-                 <Settings size={17} />
-              </button>
-              <button onClick={onLogout} className="h-9 flex-shrink-0 flex items-center gap-1.5 px-2.5 sm:px-3 bg-white text-[#EC691F] hover:bg-[#FFF4EC] rounded-xl transition-colors text-xs font-extrabold shadow-sm">
-                 <LogOut size={15} /> <span className="hidden sm:inline">Logout</span>
-              </button>
-           </div>
+           {!isOnline && (
+             <div className="flex items-center gap-1 px-2.5 py-1 bg-white/20 text-white text-[10px] font-bold rounded-full md:order-3">
+               <WifiOff size={12} /> <span>Offline</span>
+             </div>
+           )}
          </div>
          
-         {/* Center: Search + Filter (Full roomy row on mobile, inline on desktop) */}
+         {/* Search + Category Filter */}
          <div className="flex-1 flex justify-center md:max-w-xl md:mx-4 md:order-2">
                 <div className="flex items-center gap-2 w-full">
                     <form onSubmit={handleSearch} className="relative flex-1 min-w-0">
@@ -681,18 +617,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                         />
                     </form>
                     
-                    <div className="relative flex-shrink-0">
-                        <select 
-                          value={filterType}
-                          onChange={(e) => setFilterType(e.target.value)}
-                          className="appearance-none pl-8 pr-3 py-2 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-xl text-xs font-bold cursor-pointer outline-none"
-                        >
-                          <option value="ALL" className="text-zinc-900">All Categories</option>
-                          <option value="Co-curricular Activities" className="text-zinc-900">Co-curricular</option>
-                          <option value="Extracurricular Activities" className="text-zinc-900">Extra-curricular</option>
-                        </select>
-                        <Filter className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white pointer-events-none" size={14} />
-                    </div>
+                    <CustomSelect
+                      variant="header"
+                      title="Filter by Category"
+                      value={filterType}
+                      onChange={setFilterType}
+                      options={categoryFilterOptions}
+                      icon={<Filter size={14} className="text-white" />}
+                      className="flex-shrink-0 max-w-[165px] sm:max-w-[200px]"
+                      searchable
+                    />
                 </div>
          </div>
       </header>
@@ -700,86 +634,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       {/* 2. MAIN WORKSPACE */}
       <div className="flex-1 flex flex-col md:flex-row md:overflow-hidden relative">
          
-         {/* MAIN AREA: List View (Flexible) */}
+         {/* MAIN AREA: List View (Clean home screen without stats container) */}
          <div className="flex-1 flex flex-col min-w-0 bg-zinc-50/70">
             
             {/* List Content */}
             <div className="flex-1 md:overflow-y-auto p-3.5 sm:p-6 pb-[calc(6rem+var(--sab))] md:pb-6">
                 
-                {/* Title and Stats */}
-                <div className="flex flex-col items-start gap-2.5 mb-5 w-full">
-                    
-                    {/* Clean Orange & White Analytics Card */}
-                    <div className="w-full bg-white rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border border-zinc-200 mb-2">
-                        <div className="flex items-center gap-3.5">
-                             <div className="bg-[#FFF4EC] p-3 rounded-xl border border-[#FAD4BD] flex-shrink-0">
-                                 <Globe size={24} className="text-[#EC691F]" />
-                             </div>
-                             <div>
-                                 <p className="text-[#EC691F] text-[10px] font-black uppercase tracking-widest mb-0.5">
-                                     {user.year ? `${user.year} Year Overview` : 'Portal Overview'}
-                                 </p>
-                                 <div className="flex items-baseline gap-2 flex-wrap">
-                                    <span className="text-zinc-900 font-black text-2xl sm:text-3xl leading-none">{globalAnalyticsData.totalAchievements}</span>
-                                    <span className="text-xs font-semibold text-zinc-500">Total Achievements</span>
-                                 </div>
-                             </div>
-                        </div>
-                        
-                        <div className="flex items-center gap-3 sm:gap-5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0 hide-scrollbar">
-                             <div className="flex items-center gap-2.5 bg-[#FFF4EC] pr-3.5 pl-1.5 py-1.5 rounded-full border border-[#FAD4BD] shrink-0">
-                                 <div className="bg-[#EC691F] p-1.5 rounded-full">
-                                    <Trophy size={14} className="text-white" />
-                                 </div>
-                                 <div className="flex flex-col">
-                                    <span className="text-zinc-900 font-extrabold text-sm leading-tight">{globalAnalyticsData.totalWins}</span>
-                                    <span className="text-[9px] text-[#B8490D] uppercase tracking-wider font-bold leading-tight">Wins</span>
-                                 </div>
-                             </div>
-
-                             {globalAnalyticsData.topActivities.length > 0 && (
-                                <div className="flex items-center gap-2 border-l border-zinc-200 pl-3 sm:pl-4 shrink-0">
-                                     <div className="flex flex-col">
-                                         <span className="text-[9px] text-zinc-500 uppercase tracking-widest font-bold mb-1 flex items-center gap-1"><Zap size={10} className="text-[#EC691F]"/> Top Activities</span>
-                                         <div className="flex gap-1.5">
-                                             {globalAnalyticsData.topActivities.map((act, i) => (
-                                                 <div key={i} className="flex items-center gap-1 bg-zinc-100 px-2.5 py-1 rounded-lg border border-zinc-200">
-                                                     <Star size={10} className="text-[#EC691F]" />
-                                                     <span className="text-[10px] font-bold text-zinc-800 whitespace-nowrap">
-                                                         {act.type} <span className="text-zinc-500 ml-0.5">({act.count})</span>
-                                                     </span>
-                                                 </div>
-                                             ))}
-                                         </div>
-                                     </div>
-                                </div>
-                             )}
-                        </div>
-                    </div>
-
-                    <div className="mt-1">
-                        <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-tight">My Achievements</h1>
-                        <p className="text-xs text-zinc-500 mt-0.5">Manage and track your academic achievements</p>
-                    </div>
-
-                    {/* Simple My Stats Summary */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-zinc-500 uppercase tracking-wider mr-1">My Stats:</span>
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[#FFF4EC] rounded-lg border border-[#FAD4BD]">
-                            <span className="text-sm font-extrabold text-[#EC691F]">{myAnalyticsData.totalAchievements}</span>
-                            <span className="text-[10px] font-bold text-[#B8490D] uppercase tracking-wide">Total</span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 rounded-lg border border-emerald-200">
-                            <span className="text-sm font-extrabold text-emerald-700">{myAnalyticsData.totalWins}</span>
-                            <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-wide">Wins</span>
-                        </div>
-                        
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-zinc-100 rounded-lg border border-zinc-200">
-                            <span className="text-sm font-extrabold text-zinc-800">{filteredMyCertificates.filter(c => c.verified).length}</span>
-                            <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wide">Verified</span>
-                        </div>
-                    </div>
+                <div className="mb-4">
+                    <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-tight">My Achievements</h1>
+                    <p className="text-xs text-zinc-500 mt-0.5">Manage and track your academic achievements</p>
                 </div>
 
                 {filteredMyCertificates.length === 0 ? (
@@ -1056,7 +919,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       {/* SETTINGS MODAL */}
       {isSettingsOpen && (
         <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
-            <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-md modal-sheet-max flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
                 <div className="flex justify-between items-center px-5 py-4 bg-[#EC691F] text-white flex-shrink-0">
                     <h3 className="font-bold text-lg">Settings</h3>
                     <button onClick={() => setIsSettingsOpen(false)} className="text-white hover:bg-white/15 p-1.5 rounded-full"><X size={20}/></button>
@@ -1096,33 +959,35 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-xs font-medium text-zinc-700 mb-1">Year</label>
-                                    <select 
-                                        value={profileForm.year} 
-                                        onChange={e => setProfileForm({...profileForm, year: e.target.value})}
-                                        className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm focus:border-[#EC691F] outline-none"
-                                    >
-                                        <option value="1st">1st Year</option>
-                                        <option value="2nd">2nd Year</option>
-                                        <option value="3rd">3rd Year</option>
-                                        <option value="4th">4th Year</option>
-                                        <option value="Passed Out">Passed Out</option>
-                                    </select>
+                                    <CustomSelect
+                                        title="Select Year"
+                                        value={profileForm.year}
+                                        onChange={val => setProfileForm({...profileForm, year: val})}
+                                        options={[
+                                            { value: '1st', label: '1st Year' },
+                                            { value: '2nd', label: '2nd Year' },
+                                            { value: '3rd', label: '3rd Year' },
+                                            { value: '4th', label: '4th Year' },
+                                            { value: 'Passed Out', label: 'Passed Out' },
+                                        ]}
+                                    />
                                 </div>
                                 <div>
                                     <label className="block text-xs font-medium text-zinc-700 mb-1">Branch</label>
-                                    <select 
-                                        value={profileForm.branch} 
-                                        onChange={e => setProfileForm({...profileForm, branch: e.target.value})}
-                                        className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm focus:border-[#EC691F] outline-none"
-                                    >
-                                        <option value="AI&ML">AI&amp;ML</option>
-                                        <option value="CSE">CSE</option>
-                                        <option value="IT">IT</option>
-                                        <option value="ECE">ECE</option>
-                                        <option value="EEE">EEE</option>
-                                        <option value="MECH">MECH</option>
-                                        <option value="CIVIL">CIVIL</option>
-                                    </select>
+                                    <CustomSelect
+                                        title="Select Branch"
+                                        value={profileForm.branch}
+                                        onChange={val => setProfileForm({...profileForm, branch: val})}
+                                        options={[
+                                            { value: 'AI&ML', label: 'AI & ML' },
+                                            { value: 'CSE', label: 'CSE' },
+                                            { value: 'IT', label: 'IT' },
+                                            { value: 'ECE', label: 'ECE' },
+                                            { value: 'EEE', label: 'EEE' },
+                                            { value: 'MECH', label: 'MECH' },
+                                            { value: 'CIVIL', label: 'CIVIL' },
+                                        ]}
+                                    />
                                 </div>
                             </div>
                              <div>
@@ -1135,6 +1000,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                 />
                             </div>
                         </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-zinc-100 space-y-2">
+                        <h4 className="text-xs font-bold text-zinc-500 uppercase tracking-wider">About Company</h4>
+                        <AboutOctoideInlineCard onOpenModal={() => { setIsSettingsOpen(false); setIsAboutOpen(true); }} />
                     </div>
 
                     <div className="pt-2 flex gap-3">
@@ -1151,7 +1021,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       {/* --- ADD/EDIT MODAL --- */}
       {isModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
-           <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+           <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-lg modal-sheet-max flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
               <div className="flex justify-between items-center px-5 py-4 bg-[#EC691F] text-white flex-shrink-0">
                  <h3 className="font-bold text-lg">{isEditing ? 'Edit Achievement' : 'Add Achievement'}</h3>
                  <button onClick={() => setIsModalOpen(false)} className="text-white hover:bg-white/15 p-1.5 rounded-full"><X size={20}/></button>
@@ -1166,22 +1036,36 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                      </div>
                   </div>
                   <div>
-                     <select required value={formData.type} onChange={e => setFormData({...formData, type: e.target.value})} className="w-full px-3.5 py-3 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] outline-none text-sm">
-                        <option value="" disabled>Select from {formData.category}</option>
-                        {/* @ts-ignore */}
-                        {ACTIVITY_CATEGORIES[formData.category]?.map((item: string) => (<option key={item} value={item}>{item}</option>))}
-                     </select>
+                     <CustomSelect
+                       required
+                       title={`Select from ${formData.category}`}
+                       placeholder={`Select from ${formData.category}`}
+                       value={formData.type}
+                       onChange={val => setFormData({...formData, type: val})}
+                       searchable
+                       options={((ACTIVITY_CATEGORIES as any)[formData.category] || []).map((item: string) => ({
+                         value: item,
+                         label: item,
+                       }))}
+                     />
                   </div>
                   
                   <div className="space-y-3.5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                           <input type="text" placeholder="Topic / Title" required value={formData.title} onChange={e => setFormData({...formData, title: e.target.value})} className="sm:col-span-2 px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:border-[#EC691F] outline-none text-sm" />
-                          <select required value={formData.academicYear} onChange={e => setFormData({...formData, academicYear: e.target.value})} className="sm:col-span-1 px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:border-[#EC691F] text-sm outline-none">
-                              <option value="1st">1st Year</option>
-                              <option value="2nd">2nd Year</option>
-                              <option value="3rd">3rd Year</option>
-                              <option value="4th">4th Year</option>
-                          </select>
+                          <CustomSelect
+                            required
+                            title="Academic Year"
+                            value={formData.academicYear}
+                            onChange={val => setFormData({...formData, academicYear: val})}
+                            className="sm:col-span-1"
+                            options={[
+                              { value: '1st', label: '1st Year' },
+                              { value: '2nd', label: '2nd Year' },
+                              { value: '3rd', label: '3rd Year' },
+                              { value: '4th', label: '4th Year' },
+                            ]}
+                          />
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <input type="text" placeholder={dynamicLabels.organizerLabel} required value={formData.organizer} onChange={e => setFormData({...formData, organizer: e.target.value})} className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:border-[#EC691F] outline-none text-sm" />
@@ -1280,9 +1164,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
         >
           <button onClick={() => setViewingCert(null)} className="absolute top-[calc(var(--sat)+0.75rem)] right-4 text-white hover:text-zinc-300 p-2 z-10"><X size={28} /></button>
           {viewingCert.attachments[activeSlideIndex]?.type === 'video' ? (
-            <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} controls className="max-h-[80dvh] max-w-full rounded shadow-2xl" />
+            <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} controls className="viewer-media-max max-w-full rounded shadow-2xl" />
           ) : (
-            <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} className="max-h-[80dvh] max-w-full rounded shadow-2xl object-contain" />
+            <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} className="viewer-media-max max-w-full rounded shadow-2xl object-contain" />
           )}
           {viewingCert.attachments.length > 1 && (
             <div className="flex items-center gap-4 mt-4">
@@ -1303,6 +1187,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       >
         <Plus size={28} />
       </button>
+
+      <PortalSidebarDrawer
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        user={user}
+        roleLabel="Student"
+        overviewTitle="My Bio & Stats"
+        stats={[
+          { label: 'Total', value: myAnalyticsData.totalAchievements, tone: 'orange' },
+          { label: 'Wins', value: myAnalyticsData.totalWins, tone: 'green' },
+          { label: 'Verified', value: filteredMyCertificates.filter(c => c.verified).length, tone: 'neutral' },
+        ]}
+        topActivities={globalAnalyticsData.topActivities}
+        isOnline={isOnline}
+        isSyncing={isSyncing}
+        onSync={onForceSync ? () => onForceSync() : undefined}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAbout={() => setIsAboutOpen(true)}
+        onLogout={onLogout}
+      />
+
+      <AboutOctoideModal isOpen={isAboutOpen} onClose={() => setIsAboutOpen(false)} />
 
     </div>
   );

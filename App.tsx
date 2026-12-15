@@ -18,6 +18,7 @@ import {
 } from './services/socket';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
+import { LaunchSplash } from './components/LaunchSplash';
 
 const mergeCertificates = (localCerts: Certificate[], serverCerts: Certificate[]): Certificate[] => {
   const localMap = new Map<string, Certificate>();
@@ -69,8 +70,22 @@ const App: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+  const [splashHidden, setSplashHidden] = useState(false);
   const [isForceSyncing, setIsForceSyncing] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSplashMinDone(true), 1100);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (isDataLoaded && splashMinDone) {
+      const t = setTimeout(() => setSplashHidden(true), 320);
+      return () => clearTimeout(t);
+    }
+  }, [isDataLoaded, splashMinDone]);
 
   const [authState, setAuthState] = useState<AuthState>({
     isAuthenticated: false,
@@ -488,22 +503,25 @@ const App: React.FC = () => {
   };
 
   if (!isDataLoaded) {
-    return (
-      <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-white text-zinc-700 gap-3 pt-[var(--sat)] pb-[var(--sab)]">
-        <div className="w-14 h-14 rounded-2xl bg-[#EC691F] flex items-center justify-center shadow-md overflow-hidden p-1.5">
-          <img src="/logo.png" alt="C-web" className="w-full h-full object-cover rounded-xl bg-white" />
-        </div>
-        <span className="text-sm font-bold text-zinc-600">Loading C-web...</span>
-      </div>
-    );
+    return <LaunchSplash />;
   }
 
+  const splashOverlay = !splashHidden ? (
+    <LaunchSplash fadingOut={isDataLoaded && splashMinDone} />
+  ) : null;
+
   if (!authState.isAuthenticated || !authState.user) {
-    return <Auth onLogin={handleLogin} existingUsers={users} />;
+    return (
+      <>
+        {splashOverlay}
+        <Auth onLogin={handleLogin} existingUsers={users} />
+      </>
+    );
   }
 
   return (
     <div className="font-sans">
+      {splashOverlay}
       {authState.user.role === UserRole.STUDENT ? (
         <StudentDashboard
           user={authState.user}

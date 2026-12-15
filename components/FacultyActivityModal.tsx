@@ -3,7 +3,10 @@ import { ActivityType, Attachment, Certificate, User } from '../types';
 import { FACULTY_ACTIVITY_CATEGORIES, FACULTY_DESIGNATIONS } from '../constants';
 import { api } from '../services/api';
 import { saveFileLocal } from '../services/persistence';
+import { CustomSelect } from './CustomSelect';
 import { X, UploadCloud, FileText, Trash2, Loader2 } from 'lucide-react';
+
+const DESIGNATION_OPTIONS = FACULTY_DESIGNATIONS.map((d) => ({ value: d, label: d }));
 
 interface FacultyActivityModalProps {
   isOpen: boolean;
@@ -325,7 +328,7 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl w-full max-w-2xl modal-sheet-max flex flex-col overflow-hidden">
         <div className="px-5 sm:px-6 py-4 flex items-center justify-between bg-[#EC691F] text-white flex-shrink-0">
           <div className="min-w-0 pr-2">
             <h2 className="text-lg font-extrabold truncate">
@@ -344,18 +347,17 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
           {/* Category Selector */}
           <div>
             <label className={labelCls}>Activity Category *</label>
-            <select
+            <CustomSelect
+              title="Activity Category"
               value={activityType}
               disabled={Boolean(editingRecord)}
-              onChange={(e) => handleCategoryChange(e.target.value as ActivityType)}
-              className={inputCls}
-            >
-              {FACULTY_ACTIVITY_CATEGORIES.map((cat) => (
-                <option key={cat.type} value={cat.type}>
-                  {cat.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleCategoryChange(val as ActivityType)}
+              searchable
+              options={FACULTY_ACTIVITY_CATEGORIES.map((cat) => ({
+                value: cat.type,
+                label: cat.label,
+              }))}
+            />
           </div>
 
           {/* Primary Title & Date */}
@@ -389,28 +391,30 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Journal / Conference *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Journal / Conference"
                     value={extraFields.pubCategory || 'Journal'}
-                    onChange={(e) => setField('pubCategory', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Journal">Journal</option>
-                    <option value="Conference">Conference</option>
-                  </select>
+                    onChange={(val) => setField('pubCategory', val)}
+                    options={[
+                      { value: 'Journal', label: 'Journal' },
+                      { value: 'Conference', label: 'Conference' },
+                    ]}
+                  />
                 </div>
                 {extraFields.pubCategory === 'Conference' && (
                   <div>
                     <label className={labelCls}>Conference Type *</label>
-                    <select
+                    <CustomSelect
                       required
+                      title="Conference Type"
                       value={extraFields.confType || 'National'}
-                      onChange={(e) => setField('confType', e.target.value)}
-                      className={inputCls}
-                    >
-                      <option value="National">National</option>
-                      <option value="International">International</option>
-                    </select>
+                      onChange={(val) => setField('confType', val)}
+                      options={[
+                        { value: 'National', label: 'National' },
+                        { value: 'International', label: 'International' },
+                      ]}
+                    />
                   </div>
                 )}
               </div>
@@ -534,29 +538,31 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
                 </div>
                 <div>
                   <label className={labelCls}>Quartile</label>
-                  <select
+                  <CustomSelect
+                    title="Quartile"
                     value={extraFields.quartile || ''}
-                    onChange={(e) => setField('quartile', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="">None</option>
-                    <option value="Q1">Q1</option>
-                    <option value="Q2">Q2</option>
-                    <option value="Q3">Q3</option>
-                    <option value="Q4">Q4</option>
-                  </select>
+                    onChange={(val) => setField('quartile', val)}
+                    options={[
+                      { value: '', label: 'None' },
+                      { value: 'Q1', label: 'Q1' },
+                      { value: 'Q2', label: 'Q2' },
+                      { value: 'Q3', label: 'Q3' },
+                      { value: 'Q4', label: 'Q4' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>NRI affiliation? *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="NRI affiliation?"
                     value={extraFields.nriAffiliation || 'No'}
-                    onChange={(e) => setField('nriAffiliation', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="No">No</option>
-                    <option value="Yes">Yes</option>
-                  </select>
+                    onChange={(val) => setField('nriAffiliation', val)}
+                    options={[
+                      { value: 'No', label: 'No' },
+                      { value: 'Yes', label: 'Yes' },
+                    ]}
+                  />
                 </div>
               </div>
             </div>
@@ -602,15 +608,16 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Type of Conference *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Type of Conference"
                     value={extraFields.confType || 'National'}
-                    onChange={(e) => setField('confType', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="National">National</option>
-                    <option value="International">International</option>
-                  </select>
+                    onChange={(val) => setField('confType', val)}
+                    options={[
+                      { value: 'National', label: 'National' },
+                      { value: 'International', label: 'International' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Organized By / Institution Name *</label>
@@ -628,15 +635,16 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Mode of Participation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Mode of Participation"
                     value={extraFields.mode || 'Online'}
-                    onChange={(e) => setField('mode', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Online">Online</option>
-                    <option value="Offline">Offline</option>
-                  </select>
+                    onChange={(val) => setField('mode', val)}
+                    options={[
+                      { value: 'Online', label: 'Online' },
+                      { value: 'Offline', label: 'Offline' },
+                    ]}
+                  />
                 </div>
                 {extraFields.mode === 'Offline' && (
                   <div>
@@ -782,16 +790,13 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Duration (Days) *</label>
@@ -973,29 +978,27 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Achievement Category *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Achievement Category"
                     value={extraFields.achievementCategory || 'Award'}
-                    onChange={(e) => setField('achievementCategory', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Award">Award</option>
-                    <option value="Qualified in any exams">Qualified in any exams</option>
-                    <option value="Reviewer">Reviewer</option>
-                  </select>
+                    onChange={(val) => setField('achievementCategory', val)}
+                    options={[
+                      { value: 'Award', label: 'Award' },
+                      { value: 'Qualified in any exams', label: 'Qualified in any exams' },
+                      { value: 'Reviewer', label: 'Reviewer' },
+                    ]}
+                  />
                 </div>
               </div>
               <div>
@@ -1017,29 +1020,27 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Department *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Department"
                     value={extraFields.department || 'AI&ML'}
-                    onChange={(e) => setField('department', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="AI&ML">AI&amp;ML</option>
-                    <option value="ECE">ECE</option>
-                    <option value="CIVIL">CIVIL</option>
-                  </select>
+                    onChange={(val) => setField('department', val)}
+                    options={[
+                      { value: 'AI&ML', label: 'AI&ML' },
+                      { value: 'ECE', label: 'ECE' },
+                      { value: 'CIVIL', label: 'CIVIL' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Timeline (Ex: Jan - Apr.2025) *</label>
@@ -1094,29 +1095,31 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className={labelCls}>Certificate Type *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Certificate Type"
                     value={extraFields.certType || 'Elite'}
-                    onChange={(e) => setField('certType', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Elite">Elite</option>
-                    <option value="Elite +">Elite +</option>
-                    <option value="Elite + Silver">Elite + Silver</option>
-                    <option value="Sucessfully Completed">Sucessfully Completed</option>
-                  </select>
+                    onChange={(val) => setField('certType', val)}
+                    options={[
+                      { value: 'Elite', label: 'Elite' },
+                      { value: 'Elite +', label: 'Elite +' },
+                      { value: 'Elite + Silver', label: 'Elite + Silver' },
+                      { value: 'Sucessfully Completed', label: 'Sucessfully Completed' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>FDP Eligible *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="FDP Eligible"
                     value={extraFields.fdpEligible || 'No'}
-                    onChange={(e) => setField('fdpEligible', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Yes">Yes</option>
-                    <option value="No">No</option>
-                  </select>
+                    onChange={(val) => setField('fdpEligible', val)}
+                    options={[
+                      { value: 'Yes', label: 'Yes' },
+                      { value: 'No', label: 'No' },
+                    ]}
+                  />
                 </div>
               </div>
             </div>
@@ -1128,29 +1131,27 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Role *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Role"
                     value={extraFields.role || 'Coordinator'}
-                    onChange={(e) => setField('role', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Coordinator">Coordinator</option>
-                    <option value="Co-coordinator">Co-coordinator</option>
-                    <option value="Resource Person">Resource Person</option>
-                  </select>
+                    onChange={(val) => setField('role', val)}
+                    options={[
+                      { value: 'Coordinator', label: 'Coordinator' },
+                      { value: 'Co-coordinator', label: 'Co-coordinator' },
+                      { value: 'Resource Person', label: 'Resource Person' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Total Days *</label>
@@ -1217,41 +1218,40 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Role *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Role"
                     value={extraFields.role || 'Convener'}
-                    onChange={(e) => setField('role', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Convener">Convener</option>
-                    <option value="Coordinator">Coordinator</option>
-                    <option value="Speaker / Resource Person">Speaker / Resource Person</option>
-                  </select>
+                    onChange={(val) => setField('role', val)}
+                    options={[
+                      { value: 'Convener', label: 'Convener' },
+                      { value: 'Coordinator', label: 'Coordinator' },
+                      { value: 'Speaker / Resource Person', label: 'Speaker / Resource Person' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Mode *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Mode"
                     value={extraFields.mode || 'Offline'}
-                    onChange={(e) => setField('mode', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Offline">Offline</option>
-                    <option value="Online">Online</option>
-                  </select>
+                    onChange={(val) => setField('mode', val)}
+                    options={[
+                      { value: 'Offline', label: 'Offline' },
+                      { value: 'Online', label: 'Online' },
+                    ]}
+                  />
                 </div>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1287,41 +1287,40 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className={labelCls}>Designation *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Designation"
                     value={extraFields.designation || 'Assistant Professor'}
-                    onChange={(e) => setField('designation', e.target.value)}
-                    className={inputCls}
-                  >
-                    {FACULTY_DESIGNATIONS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                    onChange={(val) => setField('designation', val)}
+                    options={DESIGNATION_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Role *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Role"
                     value={extraFields.role || 'Organizer'}
-                    onChange={(e) => setField('role', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Organizer">Organizer</option>
-                    <option value="Coordinator">Coordinator</option>
-                    <option value="Speaker / Resource Person">Speaker / Resource Person</option>
-                  </select>
+                    onChange={(val) => setField('role', val)}
+                    options={[
+                      { value: 'Organizer', label: 'Organizer' },
+                      { value: 'Coordinator', label: 'Coordinator' },
+                      { value: 'Speaker / Resource Person', label: 'Speaker / Resource Person' },
+                    ]}
+                  />
                 </div>
                 <div>
                   <label className={labelCls}>Mode *</label>
-                  <select
+                  <CustomSelect
                     required
+                    title="Mode"
                     value={extraFields.mode || 'Offline'}
-                    onChange={(e) => setField('mode', e.target.value)}
-                    className={inputCls}
-                  >
-                    <option value="Offline">Offline</option>
-                    <option value="Online">Online</option>
-                  </select>
+                    onChange={(val) => setField('mode', val)}
+                    options={[
+                      { value: 'Offline', label: 'Offline' },
+                      { value: 'Online', label: 'Online' },
+                    ]}
+                  />
                 </div>
               </div>
 

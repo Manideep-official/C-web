@@ -1,16 +1,5 @@
 import { User, Certificate, ActivityType } from './types';
 
-export const VALID_STUDENT_EMAILS = [
-  'student1@college.edu',
-  'student2@college.edu',
-  'devendrabitra1@gmail.com',
-];
-
-export const VALID_FACULTY_EMAILS = [
-  'faculty@college.edu',
-  'admin@college.edu',
-];
-
 export const ACTIVITY_CATEGORIES = {
   "Co-curricular Activities": [
     "Paper Publication in Journal",
@@ -193,5 +182,3 @@ export const FACULTY_ACTIVITY_CATEGORIES: FacultyCategoryMeta[] = [
 
 export const MOCK_USERS: User[] = [];
 export const INITIAL_CERTIFICATES: Certificate[] = [];
-export const OTP_CODE = "1234";
-export const DEFAULT_PASSKEY = "admin123";

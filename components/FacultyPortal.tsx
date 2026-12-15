@@ -5,25 +5,24 @@ import { App as CapApp } from '@capacitor/app';
 import { FACULTY_ACTIVITY_CATEGORIES, FACULTY_DESIGNATIONS } from '../constants';
 import { FacultyActivityModal } from './FacultyActivityModal';
 import { CachedMedia } from './CachedMedia';
+import { CustomSelect } from './CustomSelect';
+import { AboutOctoideModal, AboutOctoideInlineCard } from './AboutOctoide';
+import { PortalSidebarDrawer } from './PortalSidebarDrawer';
 import { getApiUrl } from '../services/api';
 import { isRemoteUrl } from '../services/persistence';
-import * as XLSX from 'xlsx';
 import {
   Plus,
-  LogOut,
-  RefreshCw,
   Edit2,
   Trash2,
   CheckCircle2,
   Clock,
   FileText,
-  Download,
   ExternalLink,
-  Settings,
   X,
   BookOpen,
   Share2,
   WifiOff,
+  Menu,
 } from 'lucide-react';
 
 interface FacultyPortalProps {
@@ -53,21 +52,37 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<Certificate | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [profileForm, setProfileForm] = useState({
     name: user.name,
     department: user.department || '',
     designation: user.designation || 'Assistant Professor',
     mobile: user.mobile || '',
+    bio: user.bio || '',
   });
 
-  const navRef = useRef({ modalOpen, settingsOpen });
-  navRef.current = { modalOpen, settingsOpen };
+  useEffect(() => {
+    const syncNet = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+    };
+  }, []);
+
+  const navRef = useRef({ modalOpen, settingsOpen, aboutOpen, sidebarOpen });
+  navRef.current = { modalOpen, settingsOpen, aboutOpen, sidebarOpen };
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const listenerPromise = CapApp.addListener('backButton', () => {
-      if (navRef.current.modalOpen) setModalOpen(false);
+      if (navRef.current.aboutOpen) setAboutOpen(false);
+      else if (navRef.current.modalOpen) setModalOpen(false);
       else if (navRef.current.settingsOpen) setSettingsOpen(false);
+      else if (navRef.current.sidebarOpen) setSidebarOpen(false);
       else CapApp.exitApp();
     });
     return () => {
@@ -90,31 +105,23 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
 
   const verifiedCount = myRecords.filter((r) => r.verified).length;
 
+  const topActivities = useMemo(() => {
+    const counts: Record<string, number> = {};
+    myRecords.forEach((r) => {
+      counts[r.category] = (counts[r.category] || 0) + 1;
+    });
+    return Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([type, count]) => ({ type, count }));
+  }, [myRecords]);
+
   const handleSaveRecord = async (record: Certificate, isEdit: boolean) => {
     if (isEdit) {
       await onEdit(record);
     } else {
       await onUpload(record);
     }
-  };
-
-  const handleExportExcel = () => {
-    const rows = myRecords.map((r) => ({
-      'Faculty ID': user.facultyId || user.rollNumber,
-      Name: user.name,
-      Department: user.department || '',
-      Category: r.category,
-      Title: r.title,
-      'From Date': r.fromDate,
-      'To Date': r.toDate,
-      Organizer: r.organizer,
-      Verified: r.verified ? 'Yes' : 'Pending',
-      Details: JSON.stringify(r.extraFields || {}),
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Faculty Activities');
-    XLSX.writeFile(wb, `C-web_Faculty_${user.facultyId || user.rollNumber}.xlsx`);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -130,10 +137,18 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   };
 
   return (
-    <div className="min-h-[100dvh] bg-zinc-50/70 text-zinc-800 flex flex-col">
-      {/* Header (#EC691F + Safe Area Top) */}
+    <div className="min-h-screen-safe bg-zinc-50/70 text-zinc-800 flex flex-col">
+      {/* Clean Header (Menu Sidebar + Brand + Quick Add) */}
       <header className="bg-[#EC691F] text-white px-3.5 sm:px-8 pt-[calc(var(--sat)+0.75rem)] pb-3.5 flex items-center justify-between gap-2 shadow-sm sticky top-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open Menu"
+            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white flex-shrink-0 transition-colors"
+          >
+            <Menu size={20} />
+          </button>
           <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 rounded-xl object-cover bg-white p-0.5 flex-shrink-0" />
           <div className="min-w-0">
             <h1 className="font-black text-lg sm:text-xl tracking-tight truncate flex items-center gap-1.5 app-logo">
@@ -144,70 +159,22 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
             </h1>
             <p className="text-[11px] text-white/85 truncate">
               {user.name} • {user.facultyId || user.rollNumber}
-              {user.designation ? ` • ${user.designation}` : ''}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
-          <button
-            onClick={() => onForceSync()}
-            disabled={isSyncing}
-            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 transition-colors"
-            title="Sync with Server"
-          >
-            <RefreshCw size={17} className={isSyncing ? 'animate-spin' : ''} />
-          </button>
-          <button
-            onClick={handleExportExcel}
-            className="w-9 h-9 sm:w-auto sm:px-3 flex items-center justify-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold"
-            title="Export Excel"
-          >
-            <Download size={16} /> <span className="hidden sm:inline">Export</span>
-          </button>
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className="w-9 h-9 flex items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 transition-colors"
-            title="Faculty Profile"
-          >
-            <Settings size={17} />
-          </button>
-          <button
-            onClick={onLogout}
-            className="h-9 flex items-center gap-1.5 px-2.5 sm:px-3 rounded-xl bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold shadow-sm"
-          >
-            <LogOut size={15} /> <span className="hidden sm:inline">Logout</span>
-          </button>
-        </div>
+        <button
+          onClick={() => {
+            setEditingRecord(null);
+            setModalOpen(true);
+          }}
+          className="h-9 flex items-center gap-1.5 px-3 rounded-xl bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold shadow-sm flex-shrink-0"
+        >
+          <Plus size={16} /> <span className="hidden sm:inline">Add Activity</span>
+        </button>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-5 pb-[calc(2rem+var(--sab))] space-y-5 flex-1">
-        {/* Summary + Action Bar */}
-        <div className="grid grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-4">
-          <div className="bg-white rounded-2xl p-3.5 sm:p-5 border border-zinc-200 shadow-sm">
-            <p className="text-[10px] sm:text-xs font-bold uppercase text-zinc-400 truncate">Total</p>
-            <p className="text-2xl sm:text-3xl font-black text-zinc-900 mt-1">{myRecords.length}</p>
-          </div>
-          <div className="bg-white rounded-2xl p-3.5 sm:p-5 border border-zinc-200 shadow-sm">
-            <p className="text-[10px] sm:text-xs font-bold uppercase text-zinc-400 truncate">Verified</p>
-            <p className="text-2xl sm:text-3xl font-black text-emerald-600 mt-1">{verifiedCount}</p>
-          </div>
-          <div className="bg-white rounded-2xl p-3.5 sm:p-5 border border-zinc-200 shadow-sm">
-            <p className="text-[10px] sm:text-xs font-bold uppercase text-zinc-400 truncate">Pending</p>
-            <p className="text-2xl sm:text-3xl font-black text-[#EC691F] mt-1">
-              {myRecords.length - verifiedCount}
-            </p>
-          </div>
-          <button
-            onClick={() => {
-              setEditingRecord(null);
-              setModalOpen(true);
-            }}
-            className="col-span-3 md:col-span-1 min-h-[52px] bg-[#EC691F] hover:bg-[#D35814] text-white rounded-2xl p-4 sm:p-5 shadow-sm flex items-center justify-center gap-2 font-extrabold transition-colors"
-          >
-            <Plus size={20} /> Submit Faculty Activity
-          </button>
-        </div>
+      <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-5 pb-[calc(5.5rem+var(--sab))] space-y-5 flex-1">
 
         {/* Category Filter */}
         <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-zinc-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -215,18 +182,21 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
             <BookOpen size={17} className="text-[#EC691F]" />
             <span>Filter by Activity Category</span>
           </div>
-          <select
+          <CustomSelect
+            title="Filter by Activity Category"
             value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="w-full sm:w-auto px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:border-[#EC691F] text-xs sm:text-sm font-semibold outline-none"
-          >
-            <option value="ALL">All 13 Categories ({myRecords.length})</option>
-            {FACULTY_ACTIVITY_CATEGORIES.map((cat) => (
-              <option key={cat.type} value={cat.type}>
-                {cat.label} ({myRecords.filter((r) => r.type === cat.type).length})
-              </option>
-            ))}
-          </select>
+            onChange={setFilterType}
+            icon={<BookOpen size={15} className="text-[#EC691F]" />}
+            className="w-full sm:w-80"
+            searchable
+            options={[
+              { value: 'ALL', label: `All Categories (${myRecords.length})` },
+              ...FACULTY_ACTIVITY_CATEGORIES.map((cat) => ({
+                value: cat.type,
+                label: `${cat.label} (${myRecords.filter((r) => r.type === cat.type).length})`,
+              })),
+            ]}
+          />
         </div>
 
         {/* Activity Cards */}
@@ -396,7 +366,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
 
       {settingsOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-md modal-sheet-max flex flex-col overflow-hidden shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 bg-[#EC691F] text-white flex-shrink-0">
               <h3 className="font-extrabold text-lg">Faculty Profile</h3>
               <button type="button" onClick={() => setSettingsOpen(false)} className="p-1.5 rounded-full hover:bg-white/15">
@@ -420,15 +390,12 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                 <label className="block text-xs font-bold uppercase text-zinc-500 mb-1">
                   Designation
                 </label>
-                <select
+                <CustomSelect
+                  title="Select Designation"
                   value={profileForm.designation}
-                  onChange={(e) => setProfileForm({ ...profileForm, designation: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-[#EC691F] outline-none text-sm"
-                >
-                  {FACULTY_DESIGNATIONS.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
+                  onChange={(val) => setProfileForm({ ...profileForm, designation: val })}
+                  options={FACULTY_DESIGNATIONS.map((d) => ({ value: d, label: d }))}
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase text-zinc-500 mb-1">
@@ -450,6 +417,19 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-[#EC691F] outline-none text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-bold uppercase text-zinc-500 mb-1">Bio / About</label>
+                <textarea
+                  rows={2}
+                  value={profileForm.bio}
+                  onChange={(e) => setProfileForm({ ...profileForm, bio: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 focus:border-[#EC691F] outline-none text-sm resize-none"
+                />
+              </div>
+              <div className="pt-2 border-t border-zinc-100 space-y-2">
+                <label className="block text-xs font-bold uppercase text-zinc-500">About</label>
+                <AboutOctoideInlineCard onOpenModal={() => { setSettingsOpen(false); setAboutOpen(true); }} />
+              </div>
               <button
                 type="submit"
                 className="w-full min-h-[46px] py-3 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white font-bold text-sm shadow-sm"
@@ -460,6 +440,39 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
           </div>
         </div>
       )}
+
+      <button
+        onClick={() => {
+          setEditingRecord(null);
+          setModalOpen(true);
+        }}
+        className="fixed bottom-[calc(1.25rem+var(--sab))] right-5 z-20 bg-[#EC691F] hover:bg-[#D35814] active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all"
+        title="Submit Faculty Activity"
+      >
+        <Plus size={28} />
+      </button>
+
+      <PortalSidebarDrawer
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        user={user}
+        roleLabel="Faculty"
+        overviewTitle="Faculty Bio & Stats"
+        stats={[
+          { label: 'Total', value: myRecords.length, tone: 'orange' },
+          { label: 'Verified', value: verifiedCount, tone: 'green' },
+          { label: 'Pending', value: myRecords.length - verifiedCount, tone: 'neutral' },
+        ]}
+        topActivities={topActivities}
+        isOnline={isOnline}
+        isSyncing={isSyncing}
+        onSync={() => onForceSync()}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAbout={() => setAboutOpen(true)}
+        onLogout={onLogout}
+      />
+
+      <AboutOctoideModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 };

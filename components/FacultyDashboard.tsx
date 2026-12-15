@@ -1,11 +1,13 @@
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { User, Certificate, AppNotification, Attachment, UserRole } from '../types';
-import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, Edit2, Download, Video, ChevronLeft, CheckCircle2, Loader2, Link as LinkIcon, RefreshCw, Maximize2, Globe, UploadCloud, FileSpreadsheet, Trophy, Zap, Star, FolderDown, Users, FileText } from 'lucide-react';
+import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, Edit2, Download, Video, ChevronLeft, CheckCircle2, Loader2, Link as LinkIcon, RefreshCw, Maximize2, Globe, UploadCloud, FileSpreadsheet, Trophy, Zap, Star, FolderDown, Users, FileText, Filter, Info } from 'lucide-react';
 import { ACTIVITY_CATEGORIES, FACULTY_ACTIVITY_CATEGORIES } from '../constants';
 import { format, getYear } from 'date-fns';
 import { api, getApiUrl } from '../services/api';
 import { CachedMedia } from './CachedMedia';
+import { CustomSelect, SelectOption } from './CustomSelect';
+import { AboutOctoideModal } from './AboutOctoide';
 import * as XLSX from 'xlsx';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -140,10 +142,26 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   // State for Detailed View Modal
   const [expandedCert, setExpandedCert] = useState<Certificate | null>(null);
 
-  // State for Export Date Range Modal
+  // State for Export Date Range Modal & About Modal
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showAboutModal, setShowAboutModal] = useState(false);
   const [exportFromDate, setExportFromDate] = useState('');
   const [exportToDate, setExportToDate] = useState('');
+
+  const categoryFilterOptions: SelectOption[] = useMemo(() => {
+    const opts: SelectOption[] = [
+      { value: 'ALL', label: 'All Categories' },
+      { value: 'Co-curricular Activities', label: 'All Co-curricular', group: 'Sectors' },
+      { value: 'Extracurricular Activities', label: 'All Extra-curricular', group: 'Sectors' },
+    ];
+    Object.values(ACTIVITY_CATEGORIES).flat().forEach((t) => {
+      opts.push({ value: t, label: t, group: 'Student Activities' });
+    });
+    FACULTY_ACTIVITY_CATEGORIES.forEach((fc) => {
+      opts.push({ value: fc.type, label: fc.label, group: 'Faculty Activities' });
+    });
+    return opts;
+  }, []);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeCertificates = useMemo(() => certificates.filter(c => !c.isDeleted), [certificates]);
@@ -163,6 +181,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     viewingCert,
     expandedCert,
     showExportModal,
+    showAboutModal,
     showNotifications,
     isEditingUserYear,
     selectedStudentId
@@ -170,9 +189,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
 
   useEffect(() => {
     stateRef.current = {
-      viewingCert, expandedCert, showExportModal, showNotifications, isEditingUserYear, selectedStudentId
+      viewingCert, expandedCert, showExportModal, showAboutModal, showNotifications, isEditingUserYear, selectedStudentId
     };
-  }, [viewingCert, expandedCert, showExportModal, showNotifications, isEditingUserYear, selectedStudentId]);
+  }, [viewingCert, expandedCert, showExportModal, showAboutModal, showNotifications, isEditingUserYear, selectedStudentId]);
 
   // Mobile Native Back Button Handling
   useEffect(() => {
@@ -183,6 +202,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       if (s.viewingCert) setViewingCert(null);
       else if (s.expandedCert) setExpandedCert(null);
       else if (s.showExportModal) setShowExportModal(false);
+      else if (s.showAboutModal) setShowAboutModal(false);
       else if (s.showNotifications) setShowNotifications(false);
       else if (s.isEditingUserYear) setIsEditingUserYear(false);
       else if (s.selectedStudentId) setSelectedStudentId(null);
@@ -208,7 +228,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       const studentCerts = activeCertificates.filter(c => c.studentId === s.id);
       const matchesCategory =
         categoryFilter === 'ALL' ||
-        studentCerts.some(c => (c.categorySlug || c.type) === categoryFilter || c.type === categoryFilter);
+        studentCerts.some(c => (c.categorySlug || c.type) === categoryFilter || c.type === categoryFilter || c.category === categoryFilter);
       const matchesCertificates = studentCerts.some(c => c.title.toLowerCase().includes(lowerSearch));
       let matchesYear = true;
       if (filterYear !== 'ALL') { matchesYear = (s.year || '').includes(filterYear); }
@@ -703,7 +723,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   };
 
   return (
-    <div className="min-h-[100dvh] md:h-[100dvh] flex flex-col bg-zinc-50 text-zinc-800 font-sans md:overflow-hidden">
+    <div className="min-h-screen-safe h-desktop-safe flex flex-col bg-zinc-50 text-zinc-800 font-sans md:overflow-hidden">
       {/* 1. Header (#EC691F + Safe Area Top) */}
       <header className="bg-[#EC691F] text-white px-3 sm:px-6 pt-[calc(var(--sat)+0.65rem)] pb-3 flex items-center justify-between shadow-sm flex-shrink-0 z-30 gap-2 sticky top-0">
           <div className="flex items-center gap-2.5 flex-shrink-0 min-w-0">
@@ -746,6 +766,14 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 title="Sync latest data"
             >
                 <RefreshCw size={15} className={isSyncing ? 'animate-spin' : ''} /> <span className="hidden md:block">Sync Data</span>
+            </button>
+
+            <button
+                onClick={() => setShowAboutModal(true)}
+                className="bg-white/15 hover:bg-white/25 w-9 h-9 rounded-xl text-xs font-bold flex items-center justify-center transition-colors flex-shrink-0"
+                title="About C-web & Octoide Solutions"
+            >
+                <Info size={16} />
             </button>
 
             <button onClick={onLogout} title="Logout" className="flex items-center justify-center gap-1.5 bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold px-2.5 sm:px-3 h-9 rounded-xl transition-colors flex-shrink-0 shadow-sm">
@@ -845,51 +873,65 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 </div>
 
                 {/* Toolbar */}
-                <div className="bg-white p-2.5 rounded-2xl border border-zinc-200 shadow-sm flex flex-col md:flex-row gap-2">
+                <div className="bg-white p-2.5 rounded-2xl border border-zinc-200 shadow-sm flex flex-col lg:flex-row gap-2">
                     <div className="relative flex-1">
                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={16} />
-                       <input type="text" placeholder="Search students or faculty..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2 bg-zinc-50 hover:bg-zinc-100 focus:bg-white focus:ring-2 focus:ring-[#EC691F]/20 rounded-xl outline-none text-sm transition-colors" />
+                       <input type="text" placeholder="Search students or faculty..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2.5 bg-zinc-50 hover:bg-zinc-100 focus:bg-white focus:ring-2 focus:ring-[#EC691F]/20 rounded-xl outline-none text-sm transition-colors" />
                     </div>
-                    <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-0.5">
-                        <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} className="bg-zinc-50 border border-zinc-200 text-xs sm:text-sm font-medium rounded-xl px-3 py-2 outline-none focus:border-[#EC691F] cursor-pointer max-w-[190px]">
-                            <option value="ALL">All Categories</option>
-                            <optgroup label="Student Activities">
-                              {Object.values(ACTIVITY_CATEGORIES).flat().map(t => (
-                                <option key={t} value={t}>{t}</option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="Faculty Activities">
-                              {FACULTY_ACTIVITY_CATEGORIES.map(fc => (
-                                <option key={fc.type} value={fc.type}>{fc.label}</option>
-                              ))}
-                            </optgroup>
-                        </select>
-                        <select value={filterYear} onChange={e => setFilterYear(e.target.value)} className="bg-zinc-50 border border-zinc-200 text-xs sm:text-sm font-medium rounded-xl px-3 py-2 outline-none focus:border-[#EC691F] cursor-pointer">
-                            <option value="ALL">All Years</option>
-                            <option value="1st">1st Year</option>
-                            <option value="2nd">2nd Year</option>
-                            <option value="3rd">3rd Year</option>
-                            <option value="4th">4th Year</option>
-                            <option value="Passed Out">Passed Out</option>
-                        </select>
-                        <select value={filterBranch} onChange={e => setFilterBranch(e.target.value)} className="bg-zinc-50 border border-zinc-200 text-xs sm:text-sm font-medium rounded-xl px-3 py-2 outline-none focus:border-[#EC691F] cursor-pointer">
-                            <option value="ALL">All Branches</option>
-                            <option value="CSE">CSE</option>
-                            <option value="ECE">ECE</option>
-                            <option value="EEE">EEE</option>
-                            <option value="MECH">MECH</option>
-                            <option value="CIVIL">CIVIL</option>
-                            <option value="AI&ML">AI &amp; ML</option>
-                            <option value="CSD">CSD</option>
-                            <option value="CSM">CSM</option>
-                            <option value="IT">IT</option>
-                        </select>
-                        <select value={sortBy} onChange={e => setSortBy(e.target.value)} className="bg-zinc-50 border border-zinc-200 text-xs sm:text-sm font-medium rounded-xl px-3 py-2 outline-none focus:border-[#EC691F] cursor-pointer">
-                            <option value="NAME">Sort by Name</option>
-                            <option value="ROLL_NUMBER">Sort by ID</option>
-                            <option value="TOTAL_CERTS">Total Items</option>
-                            <option value="PRIZES_WON">Prizes Won</option>
-                        </select>
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                        <CustomSelect
+                          title="Filter by Category"
+                          value={categoryFilter}
+                          onChange={setCategoryFilter}
+                          options={categoryFilterOptions}
+                          icon={<Filter size={14} className="text-[#EC691F]" />}
+                          className="col-span-2 sm:w-52"
+                          searchable
+                        />
+                        <CustomSelect
+                          title="Filter by Year"
+                          value={filterYear}
+                          onChange={setFilterYear}
+                          className="sm:w-32"
+                          options={[
+                            { value: 'ALL', label: 'All Years' },
+                            { value: '1st', label: '1st Year' },
+                            { value: '2nd', label: '2nd Year' },
+                            { value: '3rd', label: '3rd Year' },
+                            { value: '4th', label: '4th Year' },
+                            { value: 'Passed Out', label: 'Passed Out' },
+                          ]}
+                        />
+                        <CustomSelect
+                          title="Filter by Branch"
+                          value={filterBranch}
+                          onChange={setFilterBranch}
+                          className="sm:w-36"
+                          options={[
+                            { value: 'ALL', label: 'All Branches' },
+                            { value: 'CSE', label: 'CSE' },
+                            { value: 'ECE', label: 'ECE' },
+                            { value: 'EEE', label: 'EEE' },
+                            { value: 'MECH', label: 'MECH' },
+                            { value: 'CIVIL', label: 'CIVIL' },
+                            { value: 'AI&ML', label: 'AI & ML' },
+                            { value: 'CSD', label: 'CSD' },
+                            { value: 'CSM', label: 'CSM' },
+                            { value: 'IT', label: 'IT' },
+                          ]}
+                        />
+                        <CustomSelect
+                          title="Sort Members"
+                          value={sortBy}
+                          onChange={setSortBy}
+                          className="col-span-2 sm:w-36"
+                          options={[
+                            { value: 'NAME', label: 'Sort by Name' },
+                            { value: 'ROLL_NUMBER', label: 'Sort by ID' },
+                            { value: 'TOTAL_CERTS', label: 'Total Items' },
+                            { value: 'PRIZES_WON', label: 'Prizes Won' },
+                          ]}
+                        />
                     </div>
                 </div>
 
@@ -976,14 +1018,27 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                         {selectedStudent.bio && <p className="text-xs text-zinc-600 italic mt-2.5 bg-zinc-50 p-2.5 rounded-xl border border-zinc-100 whitespace-pre-wrap">{selectedStudent.bio}</p>}
                     </div>
                 </div>
-                <div className="bg-white border-b border-zinc-100 px-4 sm:px-6 py-2.5 flex justify-between items-center">
+                <div className="bg-white border-b border-zinc-100 px-4 sm:px-6 py-2.5 flex justify-between items-center gap-3">
                     <span className="text-xs font-bold text-zinc-500 uppercase">Filter Activities</span>
-                    <select value={filterActivityYear} onChange={e => setFilterActivityYear(e.target.value)} className="bg-zinc-50 border border-zinc-200 text-xs rounded-lg px-2.5 py-1.5 outline-none focus:border-[#EC691F]">
-                        <option value="ALL">All Years</option>
-                        {Array.from(new Set(activeCertificates.filter(c => c.studentId === selectedStudent?.id).map(c => new Date(c.fromDate).getFullYear().toString()))).sort().reverse().map(y => (
-                            <option key={y} value={y}>{y}</option>
-                        ))}
-                    </select>
+                    <CustomSelect
+                      title="Filter by Activity Year"
+                      value={filterActivityYear}
+                      onChange={setFilterActivityYear}
+                      className="w-36"
+                      options={[
+                        { value: 'ALL', label: 'All Years' },
+                        ...Array.from(
+                          new Set(
+                            activeCertificates
+                              .filter(c => c.studentId === selectedStudent?.id)
+                              .map(c => new Date(c.fromDate).getFullYear().toString())
+                          )
+                        )
+                          .sort()
+                          .reverse()
+                          .map((y) => ({ value: y, label: y })),
+                      ]}
+                    />
                 </div>
                 <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-[calc(1.5rem+var(--sab))] bg-zinc-50">
                     <div className="space-y-3">
@@ -1061,9 +1116,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                  )}
 
                  {viewingCert.attachments[activeSlideIndex]?.type === 'video' ? (
-                   <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} controls className="max-h-[78dvh] max-w-full rounded shadow-2xl" />
+                   <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} controls className="viewer-media-max max-w-full rounded shadow-2xl" />
                  ) : (
-                   <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} className="max-h-[78dvh] max-w-full rounded shadow-2xl object-contain" />
+                   <CachedMedia attachment={viewingCert.attachments[activeSlideIndex]} className="viewer-media-max max-w-full rounded shadow-2xl object-contain" />
                  )}
 
                  {viewingCert.attachments.length > 1 && (
@@ -1089,7 +1144,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
          {/* Expanded Certificate Details Modal */}
          {expandedCert && (
             <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4">
-                <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92dvh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+                <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-2xl modal-sheet-max flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
                     <div className="px-5 py-4 flex justify-between items-center bg-[#EC691F] text-white flex-shrink-0">
                         <div className="min-w-0 pr-2">
                             <h3 className="font-bold text-lg sm:text-xl truncate">{expandedCert.title}</h3>
@@ -1262,6 +1317,8 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
          )}
 
       </div>
+
+      <AboutOctoideModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
     </div>
   );
 };

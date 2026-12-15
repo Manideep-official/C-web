@@ -40,7 +40,21 @@ export interface GoogleSignInResult {
 
 export async function signInWithGoogleFirebase(): Promise<GoogleSignInResult> {
   if (Capacitor.isNativePlatform()) {
-    const nativeRes = await FirebaseAuthentication.signInWithGoogle();
+    let nativeRes: Awaited<ReturnType<typeof FirebaseAuthentication.signInWithGoogle>>;
+    try {
+      nativeRes = await FirebaseAuthentication.signInWithGoogle();
+    } catch (primaryErr: any) {
+      const msg = String(primaryErr?.message || primaryErr || '').toLowerCase();
+      const userCancelled =
+        (msg.includes('cancel') && !msg.includes('credential')) ||
+        msg.includes('dismissed') ||
+        msg.includes('12501');
+      if (userCancelled) {
+        throw primaryErr;
+      }
+      // Fallback to standard Google Play Services sign-in for older Android / unsupported Credential Manager devices
+      nativeRes = await FirebaseAuthentication.signInWithGoogle({ useCredentialManager: false });
+    }
     let firebaseIdToken = '';
     try {
       const tokenRes = await FirebaseAuthentication.getIdToken({ forceRefresh: true });

@@ -3,6 +3,8 @@ import { User, UserRole } from '../types';
 import { FACULTY_DESIGNATIONS } from '../constants';
 import { api, VerifyRegistryResponse } from '../services/api';
 import { signInWithGoogleFirebase } from '../services/firebase';
+import { CustomSelect } from './CustomSelect';
+import { AboutOctoideModal } from './AboutOctoide';
 import {
   ShieldCheck,
   Loader2,
@@ -18,6 +20,7 @@ import {
   EyeOff,
   Check,
   Circle,
+  Info,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
@@ -209,6 +212,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [resetCooldown, setResetCooldown] = useState(0);
   const [devOtpHint, setDevOtpHint] = useState('');
+  const [aboutOpen, setAboutOpen] = useState(false);
 
   // Touch swipe ref for switching Student / Faculty tabs on Step 1
   const touchStartX = useRef<number | null>(null);
@@ -221,8 +225,12 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
 
   useEffect(() => {
     let listenerPromise: any = null;
-    if (Capacitor.isNativePlatform() && (stage !== 'STEP1' || roleTab !== 'STUDENT')) {
+    if (Capacitor.isNativePlatform() && (aboutOpen || stage !== 'STEP1' || roleTab !== 'STUDENT')) {
       listenerPromise = CapApp.addListener('backButton', () => {
+        if (aboutOpen) {
+          setAboutOpen(false);
+          return;
+        }
         if (stage === 'FORGOT_VERIFY') {
           setStage('FORGOT_REQUEST');
         } else if (stage !== 'STEP1') {
@@ -241,7 +249,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
         listenerPromise.then((l: any) => l.remove());
       }
     };
-  }, [stage, roleTab]);
+  }, [stage, roleTab, aboutOpen]);
 
   const resetToStep1 = (nextRole?: RoleTab) => {
     if (nextRole) setRoleTab(nextRole);
@@ -356,23 +364,8 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
       setStage(res.hasPassword ? 'STEP2_LOGIN' : 'STEP2_SETUP');
     } catch (err: any) {
       if (!navigator.onLine) {
-        if (roleTab === 'STUDENT') {
-          const offlineStu = existingUsers.find(
-            (u) => u.rollNumber === rollNumber.trim().toUpperCase() && u.role === UserRole.STUDENT
-          );
-          if (offlineStu && offlineStu.aaparId === aaparId.trim()) {
-            onLogin(offlineStu);
-            return;
-          }
-        } else if (roleTab === 'ADMIN') {
-          const offlineAdm = existingUsers.find(
-            (u) => u.role === UserRole.ADMIN && u.email?.toLowerCase() === adminEmail.trim().toLowerCase()
-          );
-          if (offlineAdm && offlineAdm.aaparId === adminPassword.trim()) {
-            onLogin(offlineAdm);
-            return;
-          }
-        }
+        setError('You are offline. Connect to the internet to sign in.');
+        return;
       }
       setError(err.message || 'Verification failed.');
     } finally {
@@ -533,41 +526,53 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
     setStage('FORGOT_REQUEST');
   };
 
+  const isNativeMobile = Capacitor.isNativePlatform();
+
   const inputCls =
     'w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none transition-all text-sm text-zinc-900 placeholder:text-zinc-400';
 
   const plainInputCls =
     'w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition-all';
 
+  const currentStepIdx = stage === 'STEP1' ? 1 : 2;
+
   return (
-    <div className="min-h-[100dvh] flex flex-col bg-white font-sans">
-      {/* Top Orange Hero Band — aligns seamlessly below notification panel */}
-      <div className="bg-[#EC691F] text-white pt-[calc(var(--sat)+1.5rem)] pb-14 px-5 flex flex-col items-center text-center shadow-sm">
-        <div className="w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-2xl flex items-center justify-center mb-3 shadow-md overflow-hidden p-1">
-          <img src="/logo.png" alt="C-web Logo" className="w-full h-full object-cover rounded-xl" />
+    <div className="min-h-screen-safe flex flex-col bg-zinc-50 font-sans">
+      {/* Unique Architectural Orange Header */}
+      <div className="relative bg-[#EC691F] text-white pt-[calc(var(--sat)+1.5rem)] pb-16 px-5 overflow-hidden">
+        {/* Crisp geometric rings (no blur/neon) */}
+        <div className="absolute -top-12 -right-12 w-44 h-44 rounded-full border-[18px] border-white/10 pointer-events-none" />
+        <div className="absolute -bottom-16 -left-10 w-36 h-36 rounded-full border-[14px] border-white/10 pointer-events-none" />
+
+        <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center">
+          <div className="flex items-center gap-2.5 bg-white px-4 py-2.5 rounded-2xl shadow-md mb-3">
+            <img src="/logo.png" alt="C-web Logo" className="w-8 h-8 object-cover rounded-lg" />
+            <span className="text-2xl font-black tracking-tight app-logo text-zinc-900">
+              C-<span className="text-[#EC691F]">web</span>
+            </span>
+          </div>
+          <p className="text-[11px] text-white/90 font-extrabold uppercase tracking-[0.22em]">
+            {stage.startsWith('FORGOT')
+              ? 'Password Recovery'
+              : roleTab === 'ADMIN' && !isNativeMobile
+                ? 'Admin Gateway'
+                : roleTab === 'FACULTY'
+                  ? 'Faculty Sign In'
+                  : 'Student Sign In'}
+          </p>
         </div>
-        <h1 className="text-3xl font-black tracking-tight app-logo text-white">C-web</h1>
-        <p className="text-[11px] text-white/85 font-bold uppercase tracking-[0.2em] mt-1">
-          {stage.startsWith('FORGOT')
-            ? 'Password Recovery'
-            : roleTab === 'ADMIN'
-              ? 'Admin Portal'
-              : roleTab === 'FACULTY'
-                ? 'Faculty Portal'
-                : 'Student Portal'}
-        </p>
       </div>
 
-      {/* Main White Card Container */}
-      <div className="flex-1 flex flex-col items-center px-3 sm:px-4 -mt-8 pb-[calc(1.5rem+var(--sab))]">
+      {/* Overlapping Elevated Sheet */}
+      <div className="flex-1 flex flex-col items-center px-3.5 sm:px-4 -mt-9 pb-[calc(1.5rem+var(--sab))] relative z-10">
         <div
           onTouchStart={handleCardTouchStart}
           onTouchEnd={handleCardTouchEnd}
-          className="w-full max-w-md bg-white p-5 sm:p-7 rounded-3xl shadow-lg border border-zinc-200/80"
+          className="w-full max-w-md bg-white p-5 sm:p-7 rounded-3xl shadow-xl border border-zinc-200/80"
         >
-          {/* Role Switcher on Step 1 */}
-          {stage === 'STEP1' && roleTab !== 'ADMIN' && (
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-zinc-100 rounded-2xl mb-5">
+          {/* Floating Segmented Switcher + Step Dots */}
+          {stage === 'STEP1' && (roleTab !== 'ADMIN' || isNativeMobile) ? (
+            <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-zinc-100 rounded-2xl mb-5 border border-zinc-200/70">
               <button
                 type="button"
                 onClick={() => resetToStep1('STUDENT')}
@@ -591,7 +596,16 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 <Briefcase size={16} /> Faculty
               </button>
             </div>
-          )}
+          ) : !stage.startsWith('FORGOT') && roleTab !== 'ADMIN' ? (
+            <div className="flex items-center justify-center gap-2 mb-4">
+              <span className="h-1.5 w-8 rounded-full bg-[#EC691F]" />
+              <span
+                className={`h-1.5 w-8 rounded-full ${
+                  currentStepIdx === 2 ? 'bg-[#EC691F]' : 'bg-zinc-200'
+                }`}
+              />
+            </div>
+          ) : null}
 
           {error && (
             <div className="mb-4 p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs font-medium rounded-xl flex items-center gap-2.5">
@@ -789,22 +803,24 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 >
                   Forgot Password?
                 </button>
-                {roleTab === 'ADMIN' ? (
-                  <button
-                    type="button"
-                    onClick={() => resetToStep1('STUDENT')}
-                    className="min-h-[36px] font-bold text-zinc-600 hover:text-zinc-900"
-                  >
-                    Back to Student / Faculty
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => resetToStep1('ADMIN')}
-                    className="min-h-[36px] font-bold text-zinc-700 hover:text-[#EC691F] flex items-center gap-1"
-                  >
-                    <ShieldCheck size={14} className="text-[#EC691F]" /> Admin Sign In
-                  </button>
+                {!isNativeMobile && (
+                  roleTab === 'ADMIN' ? (
+                    <button
+                      type="button"
+                      onClick={() => resetToStep1('STUDENT')}
+                      className="min-h-[36px] font-bold text-zinc-600 hover:text-zinc-900"
+                    >
+                      Back to Student / Faculty
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => resetToStep1('ADMIN')}
+                      className="min-h-[36px] font-bold text-zinc-700 hover:text-[#EC691F] flex items-center gap-1"
+                    >
+                      <ShieldCheck size={14} className="text-[#EC691F]" /> Admin Sign In
+                    </button>
+                  )
                 )}
               </div>
             </div>
@@ -915,37 +931,39 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                       <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                         Branch
                       </label>
-                      <select
+                      <CustomSelect
+                        title="Select Branch"
                         value={studentProfile.branch}
-                        onChange={(e) => setStudentProfile({ ...studentProfile, branch: e.target.value })}
-                        className={plainInputCls}
-                      >
-                        <option value="CSE">CSE</option>
-                        <option value="ECE">ECE</option>
-                        <option value="EEE">EEE</option>
-                        <option value="MECH">MECH</option>
-                        <option value="CIVIL">CIVIL</option>
-                        <option value="AI&ML">AI &amp; ML</option>
-                        <option value="CSD">CSD</option>
-                        <option value="CSM">CSM</option>
-                        <option value="IT">IT</option>
-                      </select>
+                        onChange={(val) => setStudentProfile({ ...studentProfile, branch: val })}
+                        options={[
+                          { value: 'CSE', label: 'CSE' },
+                          { value: 'ECE', label: 'ECE' },
+                          { value: 'EEE', label: 'EEE' },
+                          { value: 'MECH', label: 'MECH' },
+                          { value: 'CIVIL', label: 'CIVIL' },
+                          { value: 'AI&ML', label: 'AI & ML' },
+                          { value: 'CSD', label: 'CSD' },
+                          { value: 'CSM', label: 'CSM' },
+                          { value: 'IT', label: 'IT' },
+                        ]}
+                      />
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                         Year
                       </label>
-                      <select
+                      <CustomSelect
+                        title="Select Year"
                         value={studentProfile.year}
-                        onChange={(e) => setStudentProfile({ ...studentProfile, year: e.target.value })}
-                        className={plainInputCls}
-                      >
-                        <option value="1st">1st Year</option>
-                        <option value="2nd">2nd Year</option>
-                        <option value="3rd">3rd Year</option>
-                        <option value="4th">4th Year</option>
-                        <option value="Passed Out">Passed Out</option>
-                      </select>
+                        onChange={(val) => setStudentProfile({ ...studentProfile, year: val })}
+                        options={[
+                          { value: '1st', label: '1st Year' },
+                          { value: '2nd', label: '2nd Year' },
+                          { value: '3rd', label: '3rd Year' },
+                          { value: '4th', label: '4th Year' },
+                          { value: 'Passed Out', label: 'Passed Out' },
+                        ]}
+                      />
                     </div>
                   </div>
                   <div>
@@ -969,17 +987,12 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                     <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
                       Designation
                     </label>
-                    <select
+                    <CustomSelect
+                      title="Select Designation"
                       value={facultyProfile.designation}
-                      onChange={(e) => setFacultyProfile({ ...facultyProfile, designation: e.target.value })}
-                      className={plainInputCls}
-                    >
-                      {FACULTY_DESIGNATIONS.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setFacultyProfile({ ...facultyProfile, designation: val })}
+                      options={FACULTY_DESIGNATIONS.map((d) => ({ value: d, label: d }))}
+                    />
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-zinc-700 uppercase mb-1">
@@ -1071,15 +1084,23 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 <label className="block text-xs font-bold text-zinc-700 uppercase mb-1.5">
                   Account Type
                 </label>
-                <select
+                <CustomSelect
+                  title="Select Account Type"
                   value={resetRole}
-                  onChange={(e) => setResetRole(e.target.value as any)}
-                  className={plainInputCls}
-                >
-                  <option value="STUDENT">Student</option>
-                  <option value="FACULTY">Faculty</option>
-                  <option value="ADMIN">Admin</option>
-                </select>
+                  onChange={(val) => setResetRole(val as any)}
+                  options={
+                    isNativeMobile
+                      ? [
+                          { value: 'STUDENT', label: 'Student' },
+                          { value: 'FACULTY', label: 'Faculty' },
+                        ]
+                      : [
+                          { value: 'STUDENT', label: 'Student' },
+                          { value: 'FACULTY', label: 'Faculty' },
+                          { value: 'ADMIN', label: 'Admin' },
+                        ]
+                  }
+                />
               </div>
 
               <div>
@@ -1222,7 +1243,20 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
             </form>
           )}
         </div>
+
+        {/* Short Minimal Powered-by Trigger */}
+        <button
+          type="button"
+          onClick={() => setAboutOpen(true)}
+          className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 text-[11px] font-bold text-zinc-600 hover:border-[#EC691F] hover:text-[#EC691F] transition-colors shadow-sm"
+        >
+          <span>Powered by</span>
+          <span className="font-extrabold text-[#EC691F]">Octoide</span>
+          <Info size={12} className="text-zinc-400" />
+        </button>
       </div>
+
+      <AboutOctoideModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 };
