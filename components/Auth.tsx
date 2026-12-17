@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User, UserRole } from '../types';
 import { FACULTY_DESIGNATIONS } from '../constants';
-import { api, VerifyRegistryResponse } from '../services/api';
+import { api, VerifyRegistryResponse, IS_ADMIN_PORTAL, ALLOW_ADMIN_UI } from '../services/api';
 import { signInWithGoogleFirebase } from '../services/firebase';
 import { CustomSelect } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
@@ -169,7 +169,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const [roleTab, setRoleTab] = useState<RoleTab>('STUDENT');
+  const [roleTab, setRoleTab] = useState<RoleTab>(IS_ADMIN_PORTAL ? 'ADMIN' : 'STUDENT');
   const [stage, setStage] = useState<PageStage>('STEP1');
 
   // Step 1 Inputs
@@ -203,7 +203,9 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const [googleEmail, setGoogleEmail] = useState('');
 
   // Forgot Password State
-  const [resetRole, setResetRole] = useState<'STUDENT' | 'FACULTY' | 'ADMIN'>('STUDENT');
+  const [resetRole, setResetRole] = useState<'STUDENT' | 'FACULTY' | 'ADMIN'>(
+    IS_ADMIN_PORTAL ? 'ADMIN' : 'STUDENT'
+  );
   const [resetIdentifier, setResetIdentifier] = useState('');
   const [resetChallengeId, setResetChallengeId] = useState('');
   const [resetMaskedEmail, setResetMaskedEmail] = useState('');
@@ -554,7 +556,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
           <p className="text-[11px] text-white/90 font-extrabold uppercase tracking-[0.22em]">
             {stage.startsWith('FORGOT')
               ? 'Password Recovery'
-              : roleTab === 'ADMIN' && !isNativeMobile
+              : roleTab === 'ADMIN' && ALLOW_ADMIN_UI
                 ? 'Admin Gateway'
                 : roleTab === 'FACULTY'
                   ? 'Faculty Sign In'
@@ -571,7 +573,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
           className="w-full max-w-md bg-white p-5 sm:p-7 rounded-3xl shadow-xl border border-zinc-200/80"
         >
           {/* Floating Segmented Switcher + Step Dots */}
-          {stage === 'STEP1' && (roleTab !== 'ADMIN' || isNativeMobile) ? (
+          {stage === 'STEP1' && roleTab !== 'ADMIN' && !IS_ADMIN_PORTAL ? (
             <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-zinc-100 rounded-2xl mb-5 border border-zinc-200/70">
               <button
                 type="button"
@@ -803,7 +805,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                 >
                   Forgot Password?
                 </button>
-                {!isNativeMobile && (
+                {ALLOW_ADMIN_UI && !IS_ADMIN_PORTAL && (
                   roleTab === 'ADMIN' ? (
                     <button
                       type="button"
@@ -1089,16 +1091,18 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   value={resetRole}
                   onChange={(val) => setResetRole(val as any)}
                   options={
-                    isNativeMobile
-                      ? [
-                          { value: 'STUDENT', label: 'Student' },
-                          { value: 'FACULTY', label: 'Faculty' },
-                        ]
-                      : [
-                          { value: 'STUDENT', label: 'Student' },
-                          { value: 'FACULTY', label: 'Faculty' },
-                          { value: 'ADMIN', label: 'Admin' },
-                        ]
+                    IS_ADMIN_PORTAL
+                      ? [{ value: 'ADMIN', label: 'Admin' }]
+                      : ALLOW_ADMIN_UI
+                        ? [
+                            { value: 'STUDENT', label: 'Student' },
+                            { value: 'FACULTY', label: 'Faculty' },
+                            { value: 'ADMIN', label: 'Admin' },
+                          ]
+                        : [
+                            { value: 'STUDENT', label: 'Student' },
+                            { value: 'FACULTY', label: 'Faculty' },
+                          ]
                   }
                 />
               </div>

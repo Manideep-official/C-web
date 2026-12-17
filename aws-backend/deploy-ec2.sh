@@ -26,7 +26,11 @@ fi
 
 mkdir -p data uploads mysql-data
 
-docker compose up -d --build
+if grep -Eq '^CLOUDFLARE_TUNNEL_TOKEN=.+$' .env; then
+  docker compose --profile tunnel up -d --build
+else
+  docker compose up -d --build
+fi
 echo "Backend & MySQL deployed. Waiting for health check..."
 sleep 6
 curl -fsS "http://127.0.0.1:${PORT:-3000}/health" && echo ""

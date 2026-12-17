@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const { isCloudflareAccessEnabled, verifyCloudflareAccessRequest } = require('./cloudflareAccess');
 
 const JWT_SECRET = process.env.JWT_SECRET || '';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
@@ -92,6 +93,15 @@ async function requireAuth(req, res, next) {
         if (!(await isTokenVersionValid(decoded))) {
             return res.status(401).json({ error: 'Session invalidated. Please sign in again.' });
         }
+        if (decoded.role === 'ADMIN' && isCloudflareAccessEnabled()) {
+            try {
+                req.cfAccess = await verifyCloudflareAccessRequest(req);
+            } catch (cfErr) {
+                return res.status(cfErr.statusCode || 403).json({
+                    error: cfErr.message || 'Cloudflare Zero Trust Access verification required.'
+                });
+            }
+        }
         req.user = decoded;
         return next();
     } catch (err) {
@@ -122,6 +132,9 @@ async function socketAuthMiddleware(socket, next) {
         const decoded = verifyToken(token);
         if (!(await isTokenVersionValid(decoded))) {
             return next(new Error('Session invalidated'));
+        }
+        if (decoded.role === 'ADMIN' && isCloudflareAccessEnabled()) {
+            await verifyCloudflareAccessRequest(socket.request);
         }
         socket.user = decoded;
         return next();

@@ -32,6 +32,7 @@ const {
 const b2 = require('./src/b2');
 const firebaseAuth = require('./src/firebaseAuth');
 const gmail = require('./src/gmail');
+const cloudflareAccess = require('./src/cloudflareAccess');
 const { runSeed } = require('./src/seed');
 
 setTokenVersionChecker(db.getUserTokenVersion);
@@ -43,6 +44,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './uploads';
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const ADMIN_URL = (process.env.ADMIN_URL || 'https://c-web-admin.octoide.in').replace(/\/+$/, '');
 const OTP_COOLDOWN_SECONDS = Number(process.env.OTP_COOLDOWN_SECONDS) || 60;
 const OTP_TTL_SECONDS = Number(process.env.OTP_TTL_SECONDS) || 300;
 const MAX_BULK_FILES = Number(process.env.MAX_BULK_FILES) || 500;
@@ -52,6 +54,7 @@ function parseCorsOrigin() {
     const configured = CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean);
     const defaults = [
         PUBLIC_URL,
+        ADMIN_URL,
         'capacitor://localhost',
         'ionic://localhost',
         'http://localhost',
@@ -586,6 +589,7 @@ app.post('/auth/password-reset/request', authLimiter, async (req, res) => {
         let accountKey = '';
 
         if (role === 'ADMIN') {
+            await cloudflareAccess.verifyCloudflareAccessRequest(req);
             const adminAccount = await db.findValidAdmin(cleanId.toLowerCase());
             if (!adminAccount) {
                 return res.status(400).json({
@@ -677,6 +681,9 @@ app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
         if (!challenge) {
             return res.status(404).json({ error: 'Reset challenge not found. Request a new OTP.' });
         }
+        if (challenge.account_type === 'ADMIN') {
+            await cloudflareAccess.verifyCloudflareAccessRequest(req);
+        }
         if (challenge.consumed_at) {
             return res.status(400).json({ error: 'This OTP was already used. Request a new one.' });
         }
@@ -727,12 +734,12 @@ app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
         });
     } catch (err) {
         console.error('  ❌ Password reset verify error:', err.message);
-        return res.status(500).json({ error: 'Failed to reset password.' });
+        return res.status(err.statusCode || 500).json({ error: err.statusCode ? err.message : 'Failed to reset password.' });
     }
 });
 
 // Admin Login (Email + Password)
-app.post('/auth/login', authLimiter, async (req, res) => {
+app.post('/auth/login', authLimiter, cloudflareAccess.requireCloudflareAccess, async (req, res) => {
     try {
         const { mode, email, password } = req.body || {};
 
@@ -1110,7 +1117,7 @@ app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
 // ============================================================
 //  ADMIN BULK ZIP DOWNLOAD, BULK IMPORT & REGISTRY MANAGEMENT
 // ============================================================
-app.get('/admin/bulk-download', requireAuth, requireAdmin, async (req, res) => {
+app.get('/admin/bulk-download', requireAuth, cloudflareAccess.requireCloudflareAccess, requireAdmin, async (req, res) => {
     try {
         const roleParam = req.query.role ? String(req.query.role).toUpperCase() : 'ALL';
         const ownerRole = roleParam === 'STUDENT' || roleParam === 'FACULTY' ? roleParam : undefined;
@@ -1195,7 +1202,7 @@ app.get('/admin/bulk-download', requireAuth, requireAdmin, async (req, res) => {
     }
 });
 
-app.post('/admin/bulk-import', requireAuth, requireAdmin, async (req, res) => {
+app.post('/admin/bulk-import', requireAuth, cloudflareAccess.requireCloudflareAccess, requireAdmin, async (req, res) => {
     try {
         const { users = [], certificates = [] } = req.body || {};
         const importedUsers = [];
@@ -1244,7 +1251,7 @@ app.post('/admin/bulk-import', requireAuth, requireAdmin, async (req, res) => {
     }
 });
 
-app.post('/admin/accounts/import', requireAuth, requireAdmin, async (req, res) => {
+app.post('/admin/accounts/import', requireAuth, cloudflareAccess.requireCloudflareAccess, requireAdmin, async (req, res) => {
     try {
         const { accounts } = req.body || {};
         if (!Array.isArray(accounts) || accounts.length === 0) {
@@ -1311,7 +1318,9 @@ async function startServer() {
   ║  Storage : ${(b2.isB2Configured() ? 'Backblaze B2 (Tree)' : 'Local Disk Fallback').padEnd(37)}║
   ║  Google  : ${(firebaseAuth.isFirebaseAuthConfigured() ? 'Firebase Auth' : 'Unconfigured').padEnd(37)}║
   ║  Reset   : ${(gmail.isGmailApiConfigured() ? 'Google Gmail API' : 'Unconfigured').padEnd(37)}║
+  ║  CF Zero : ${(cloudflareAccess.isCloudflareAccessEnabled() ? 'Access Enforced' : 'Disabled').padEnd(37)}║
   ║  Public  : ${(PUBLIC_URL || 'Auto-detected from request').padEnd(37)}║
+  ║  Admin   : ${(ADMIN_URL || 'Disabled').padEnd(37)}║
   ╚══════════════════════════════════════════════════╝
 `);
     });

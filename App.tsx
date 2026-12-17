@@ -2,10 +2,13 @@ import React, { useState, useEffect, useRef } from 'react';
 import Auth from './components/Auth';
 import { StudentDashboard } from './components/StudentDashboard';
 import { FacultyPortal } from './components/FacultyPortal';
-import FacultyDashboard from './components/FacultyDashboard';
 import { User, UserRole, Certificate, AuthState, AppNotification, Attachment } from './types';
 import { loadState, saveState, clearState, getBlobLocal, isRemoteUrl, isLocalUrl, saveFileLocal } from './services/persistence';
-import { api, getApiUrl, getAuthToken, clearAuthToken } from './services/api';
+import { api, getApiUrl, getAuthToken, clearAuthToken, ALLOW_ADMIN_UI } from './services/api';
+
+const FacultyDashboard = ALLOW_ADMIN_UI
+  ? React.lazy(() => import('./components/FacultyDashboard'))
+  : null;
 import { signOutFirebase } from './services/firebase';
 import {
   connectWebSocket,
@@ -573,20 +576,30 @@ const App: React.FC = () => {
           onForceSync={handleForceSync}
           isSyncing={isForceSyncing}
         />
+      ) : ALLOW_ADMIN_UI && FacultyDashboard ? (
+        <React.Suspense
+          fallback={
+            <div className="min-h-screen-safe flex items-center justify-center bg-zinc-50 text-sm font-medium text-zinc-500">
+              Loading Admin Console...
+            </div>
+          }
+        >
+          <FacultyDashboard
+            user={authState.user}
+            users={users}
+            onUpdateUser={handleAdminUpdateUser}
+            certificates={certificates}
+            onUpdateCertificate={handleEditCertificate}
+            onLogout={handleLogout}
+            notifications={notifications}
+            onMarkNotificationsRead={handleMarkNotificationsRead}
+            onBulkImport={handleBulkImport}
+            onForceSync={handleForceSync}
+            isSyncing={isForceSyncing}
+          />
+        </React.Suspense>
       ) : (
-        <FacultyDashboard
-          user={authState.user}
-          users={users}
-          onUpdateUser={handleAdminUpdateUser}
-          certificates={certificates}
-          onUpdateCertificate={handleEditCertificate}
-          onLogout={handleLogout}
-          notifications={notifications}
-          onMarkNotificationsRead={handleMarkNotificationsRead}
-          onBulkImport={handleBulkImport}
-          onForceSync={handleForceSync}
-          isSyncing={isForceSyncing}
-        />
+        <Auth onLogin={handleLogin} existingUsers={users} />
       )}
     </div>
   );

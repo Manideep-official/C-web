@@ -60,3 +60,35 @@ Verify:
 ```bash
 curl https://c-web.duckdns.org/health
 ```
+
+---
+
+## 4. Private Admin Dashboard (`https://c-web-admin.octoide.in`) via Cloudflare Tunnel + Zero Trust Access
+
+Admin routes (`/auth/login` and `/admin/*`) are blocked (`404`) on `c-web.duckdns.org` in `nginx.conf` and exposed **only** on `127.0.0.1:8080` through a Cloudflare Tunnel.
+
+1. **Build the Admin-only frontend bundle locally (excludes Student/Faculty tabs & keeps Admin out of mobile APKs):**
+   ```bash
+   npm run build:admin
+   # Copy dist-admin/ to EC2: /var/www/c-web-admin/
+   ```
+2. **Create a Cloudflare Tunnel (`octoide.in`):**
+   - In Cloudflare Zero Trust → **Networks → Tunnels → Create a tunnel** (`Cloudflared`), name it `cweb-admin`.
+   - Copy the tunnel token into `aws-backend/.env` as `CLOUDFLARE_TUNNEL_TOKEN=...`.
+   - Under **Public Hostname**, route `c-web-admin.octoide.in` → Service Type `HTTP`, URL `127.0.0.1:8080`.
+3. **Protect with Cloudflare Access:**
+   - In Cloudflare Zero Trust → **Access → Applications → Add an application → Self-hosted** for `c-web-admin.octoide.in`.
+   - Add an **Allow** policy with your college authority emails (Google SSO or One-Time PIN).
+   - Copy the **Application Audience (AUD) Tag** and your **Team Domain** (e.g. `octoide`) into `aws-backend/.env`:
+     ```env
+     ADMIN_URL=https://c-web-admin.octoide.in
+     CF_ACCESS_TEAM_DOMAIN=octoide
+     CF_ACCESS_AUD=<your-aud-tag>
+     CF_ACCESS_REQUIRED=true
+     ```
+4. **Update EC2 Nginx & restart Docker stack:**
+   ```bash
+   sudo cp ~/C-web/aws-backend/nginx.conf /etc/nginx/sites-available/c-web
+   sudo nginx -t && sudo systemctl reload nginx
+   cd ~/C-web/aws-backend && ./deploy-ec2.sh
+   ```

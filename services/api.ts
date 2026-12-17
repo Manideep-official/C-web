@@ -1,21 +1,31 @@
 import { User, Certificate } from '../types';
 import { Capacitor } from '@capacitor/core';
 
-const CONFIGURED_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
+export const IS_ADMIN_PORTAL =
+  !Capacitor.isNativePlatform() && import.meta.env.VITE_APP_MODE === 'admin';
+
+export const ALLOW_ADMIN_UI =
+  !Capacitor.isNativePlatform() && (IS_ADMIN_PORTAL || import.meta.env.DEV);
+
+const CONFIGURED_BACKEND_URL = IS_ADMIN_PORTAL
+  ? import.meta.env.VITE_ADMIN_BACKEND_URL || ''
+  : import.meta.env.VITE_BACKEND_URL || '';
 
 const isLocalBrowser =
   typeof window !== 'undefined' &&
   window.location.hostname === 'localhost' &&
   !Capacitor.isNativePlatform();
 
-const DEFAULT_URL = isLocalBrowser ? '' : CONFIGURED_BACKEND_URL;
+const DEFAULT_URL = IS_ADMIN_PORTAL || isLocalBrowser ? '' : CONFIGURED_BACKEND_URL;
 
 const TOKEN_STORAGE_KEY = 'CWEB_AUTH_TOKEN';
 const API_URL_STORAGE_KEY = 'CWEB_API_URL';
 
 let API_URL =
   typeof window !== 'undefined'
-    ? localStorage.getItem(API_URL_STORAGE_KEY) || DEFAULT_URL
+    ? IS_ADMIN_PORTAL
+      ? CONFIGURED_BACKEND_URL
+      : localStorage.getItem(API_URL_STORAGE_KEY) || DEFAULT_URL
     : DEFAULT_URL;
 
 if (

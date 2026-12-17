@@ -25,6 +25,7 @@ const {
 const b2 = require('../src/b2');
 const gmail = require('../src/gmail');
 const { verifyFirebaseIdToken } = require('../src/firebaseAuth');
+const cloudflareAccess = require('../src/cloudflareAccess');
 const { mapUserRow, mapCertificateRow, toMysqlDate, splitSqlStatements, slugifyCategory, sanitizeHttpUrl } = require('../src/db');
 
 test('hashSecret, verifySecret, validateStrongPassword, and stepToken validate auth steps', () => {
@@ -514,5 +515,91 @@ test('All login flows (Faculty Name+ID without PIN, Student Roll+AAPAR, Google, 
         firebaseAuthModule.verifyFirebaseIdToken = originals.verifyFirebaseIdToken;
         setTokenVersionChecker(null);
         await new Promise((resolve) => httpServer.close(resolve));
+    }
+});
+
+test('Cloudflare Access JWKS verification enforces audience/issuer/email and gates ADMIN requireAuth only', async () => {
+    const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048
+    });
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'cf-kid-1', use: 'sig', alg: 'RS256' };
+
+    const prevTeam = process.env.CF_ACCESS_TEAM_DOMAIN;
+    const prevAud = process.env.CF_ACCESS_AUD;
+    const prevReq = process.env.CF_ACCESS_REQUIRED;
+    const prevAllowed = process.env.CF_ACCESS_ALLOWED_EMAILS;
+
+    process.env.CF_ACCESS_TEAM_DOMAIN = 'octoide';
+    process.env.CF_ACCESS_AUD = 'aud-cweb-admin-123';
+    process.env.CF_ACCESS_REQUIRED = 'true';
+    process.env.CF_ACCESS_ALLOWED_EMAILS = 'principal@octoide.in';
+    cloudflareAccess.clearCloudflareKeyCache();
+
+    try {
+        const validCfJwt = jwt.sign(
+            { email: 'principal@octoide.in', type: 'app' },
+            privateKey,
+            {
+                algorithm: 'RS256',
+                keyid: 'cf-kid-1',
+                audience: 'aud-cweb-admin-123',
+                issuer: 'https://octoide.cloudflareaccess.com',
+                expiresIn: '10m'
+            }
+        );
+
+        const verified = await cloudflareAccess.verifyCloudflareAccessToken(validCfJwt, {
+            fetchJwks: async () => [jwk]
+        });
+        assert.equal(verified.email, 'principal@octoide.in');
+
+        const unauthorizedEmailJwt = jwt.sign(
+            { email: 'intruder@gmail.com', type: 'app' },
+            privateKey,
+            {
+                algorithm: 'RS256',
+                keyid: 'cf-kid-1',
+                audience: 'aud-cweb-admin-123',
+                issuer: 'https://octoide.cloudflareaccess.com',
+                expiresIn: '10m'
+            }
+        );
+        await assert.rejects(
+            () => cloudflareAccess.verifyCloudflareAccessToken(unauthorizedEmailJwt, { fetchJwks: async () => [jwk] }),
+            (err) => err.statusCode === 403
+        );
+
+        // Missing Cf-Access-Jwt-Assertion blocks ADMIN requireAuth with 403, while STUDENT still passes
+        const adminTok = signToken({ id: 'admin_1', role: 'ADMIN', rollNumber: 'ADMIN' });
+        const stuTok = signToken({ id: 's_1', role: 'STUDENT', rollNumber: '24KN1A6164' });
+
+        const makeRes = () => ({
+            statusCode: 200,
+            body: null,
+            status(c) { this.statusCode = c; return this; },
+            json(o) { this.body = o; return this; }
+        });
+
+        const adminBlockedRes = makeRes();
+        let adminNext = false;
+        await requireAuth({ headers: { authorization: `Bearer ${adminTok}` } }, adminBlockedRes, () => { adminNext = true; });
+        assert.equal(adminBlockedRes.statusCode, 403);
+        assert.equal(adminNext, false);
+
+        const stuRes = makeRes();
+        let stuNext = false;
+        await requireAuth({ headers: { authorization: `Bearer ${stuTok}` } }, stuRes, () => { stuNext = true; });
+        assert.equal(stuRes.statusCode, 200);
+        assert.equal(stuNext, true);
+    } finally {
+        if (prevTeam === undefined) delete process.env.CF_ACCESS_TEAM_DOMAIN;
+        else process.env.CF_ACCESS_TEAM_DOMAIN = prevTeam;
+        if (prevAud === undefined) delete process.env.CF_ACCESS_AUD;
+        else process.env.CF_ACCESS_AUD = prevAud;
+        if (prevReq === undefined) delete process.env.CF_ACCESS_REQUIRED;
+        else process.env.CF_ACCESS_REQUIRED = prevReq;
+        if (prevAllowed === undefined) delete process.env.CF_ACCESS_ALLOWED_EMAILS;
+        else process.env.CF_ACCESS_ALLOWED_EMAILS = prevAllowed;
+        cloudflareAccess.clearCloudflareKeyCache();
     }
 });

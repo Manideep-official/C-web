@@ -1,29 +1,5 @@
 import { io, Socket } from 'socket.io-client';
-import { Capacitor } from '@capacitor/core';
-import { getAuthToken } from './api';
-
-const CONFIGURED_BACKEND_URL = import.meta.env.VITE_BACKEND_URL || '';
-
-const isLocalBrowser =
-  typeof window !== 'undefined' &&
-  window.location.hostname === 'localhost' &&
-  !Capacitor.isNativePlatform();
-const DEFAULT_URL = isLocalBrowser ? '' : CONFIGURED_BACKEND_URL;
-
-let WS_URL =
-  typeof window !== 'undefined'
-    ? localStorage.getItem('CWEB_API_URL') || DEFAULT_URL
-    : DEFAULT_URL;
-
-if (
-  typeof window !== 'undefined' &&
-  (WS_URL.includes('ngrok-free.dev') ||
-    (Capacitor.isNativePlatform() &&
-      CONFIGURED_BACKEND_URL &&
-      (!WS_URL || WS_URL.includes('localhost') || WS_URL.includes('127.0.0.1'))))
-) {
-  WS_URL = DEFAULT_URL;
-}
+import { getApiUrl, getAuthToken } from './api';
 
 let socket: Socket | null = null;
 let onSyncUpdateCallback: ((data: any) => void) | null = null;
@@ -33,13 +9,14 @@ let onConnectCallback: (() => void) | null = null;
 let onDisconnectCallback: (() => void) | null = null;
 
 function normalizeData(data: any) {
+  const baseUrl = getApiUrl();
   if (data && data.certificates) {
     data.certificates.forEach((cert: any) => {
       if (!cert.attachments) return;
       cert.attachments = cert.attachments
         .map((att: any) => {
           if (att.url && (att.url.startsWith('/uploads/') || att.url.startsWith('/b2/'))) {
-            return { ...att, url: `${WS_URL}${att.url}` };
+            return { ...att, url: `${baseUrl}${att.url}` };
           }
           return att;
         })
@@ -65,7 +42,7 @@ export function connectWebSocket() {
     socket = null;
   }
 
-  socket = io(WS_URL, {
+  socket = io(getApiUrl(), {
     auth: { token },
     transports: ['polling', 'websocket'],
     upgrade: true,
