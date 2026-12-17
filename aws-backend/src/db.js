@@ -831,16 +831,76 @@ async function findActiveAttachmentByLocalUrl(localUrl) {
     return rows[0] || null;
 }
 
-async function queryAttachmentsForBulkDownload({ ownerRole, categorySlug, userId, verified } = {}) {
+const SECTOR_CATEGORY_SLUGS = {
+    'Co-curricular Activities': [
+        'paper-publication-in-journal', 'paper-presentations-in-conferences', 'hackathon', 'nptel',
+        'youtube-videos', 'short-term-training-programs', 'project-expo', 'internship', 'workshops',
+        'seminars', 'industrial-visit', 'skill-certifications', 'coding-competitions',
+        'prototyping-competitions', 'online-courses', 'tech-talks', 'webinars'
+    ],
+    'Extracurricular Activities': [
+        'sports', 'dance', 'photography', 'creative-writing', 'painting', 'pencil-art', 'poetry',
+        'group-discussions', 'essay-writing', 'rangoli', 'public-speaking', 'volunteering',
+        'event-management', 'music', 'yoga', 'film-ad-making', 'drama', 'social-service',
+        'community-outreach', 'singing'
+    ],
+    'Research & Publications': [
+        'journal-publication', 'presenter-attendee', 'books-published', 'book-chapter', 'patent'
+    ],
+    'FDP, Workshops & Seminars': [
+        'seminar-attended', 'workshop-attended', 'fdp-attended',
+        'fdp-conducted', 'workshop-conducted', 'seminar-conducted'
+    ],
+    'Certifications & Achievements': [
+        'achievements', 'nptel'
+    ]
+};
+
+async function queryAttachmentsForBulkDownload({
+    ownerRole,
+    sector,
+    categorySlug,
+    year,
+    branch,
+    search,
+    userId,
+    verified,
+    fromDate,
+    toDate
+} = {}) {
     const conditions = ['c.is_deleted = FALSE'];
     const params = [];
     if (ownerRole && (ownerRole === 'STUDENT' || ownerRole === 'FACULTY')) {
         conditions.push('c.owner_role = ?');
         params.push(ownerRole);
     }
-    if (categorySlug && categorySlug !== 'all') {
-        conditions.push('c.category_slug = ?');
-        params.push(slugifyCategory(categorySlug));
+    if (sector && sector !== 'ALL') {
+        const slugs = SECTOR_CATEGORY_SLUGS[sector];
+        if (slugs && slugs.length > 0) {
+            const ph = slugs.map(() => '?').join(', ');
+            conditions.push(`(c.category = ? OR c.category_slug IN (${ph}))`);
+            params.push(sector, ...slugs);
+        } else {
+            conditions.push('c.category = ?');
+            params.push(sector);
+        }
+    }
+    if (categorySlug && categorySlug !== 'all' && categorySlug !== 'ALL') {
+        conditions.push('(c.category_slug = ? OR c.type = ? OR c.category = ?)');
+        params.push(slugifyCategory(categorySlug), categorySlug, categorySlug);
+    }
+    if (year && year !== 'ALL') {
+        conditions.push('u.year LIKE ?');
+        params.push(`%${year}%`);
+    }
+    if (branch && branch !== 'ALL') {
+        conditions.push('(u.branch = ? OR u.department = ?)');
+        params.push(branch, branch);
+    }
+    if (search && String(search).trim()) {
+        const like = `%${String(search).trim()}%`;
+        conditions.push('(u.name LIKE ? OR u.roll_number LIKE ? OR u.faculty_id LIKE ? OR c.title LIKE ?)');
+        params.push(like, like, like, like);
     }
     if (userId) {
         conditions.push('c.student_id = ?');
@@ -849,6 +909,14 @@ async function queryAttachmentsForBulkDownload({ ownerRole, categorySlug, userId
     if (verified === true || verified === false) {
         conditions.push('c.verified = ?');
         params.push(verified);
+    }
+    if (fromDate) {
+        conditions.push('c.from_date >= ?');
+        params.push(fromDate);
+    }
+    if (toDate) {
+        conditions.push('c.from_date <= ?');
+        params.push(toDate);
     }
 
     const [rows] = await pool.execute(

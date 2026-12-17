@@ -327,6 +327,7 @@ test('All login flows (Faculty Name+ID without PIN, Student Roll+AAPAR, Google, 
         consumeOtpChallenge: db.consumeOtpChallenge,
         incrementUserTokenVersion: db.incrementUserTokenVersion,
         getUserTokenVersion: db.getUserTokenVersion,
+        queryAttachmentsForBulkDownload: db.queryAttachmentsForBulkDownload,
         verifyFirebaseIdToken: firebaseAuthModule.verifyFirebaseIdToken
     };
 
@@ -382,6 +383,7 @@ test('All login flows (Faculty Name+ID without PIN, Student Roll+AAPAR, Google, 
     db.consumeOtpChallenge = async () => {};
     db.incrementUserTokenVersion = async () => { facUser.token_version += 1; };
     db.getUserTokenVersion = async (id) => (id === 'fac_fac001' ? facUser.token_version : 0);
+    setTokenVersionChecker((id) => db.getUserTokenVersion(id));
     firebaseAuthModule.verifyFirebaseIdToken = async (tok) => (
         tok === 'stu-google-tok'
             ? { uid: 'uid-stu-1', email: 'student1@gmail.com', name: 'Student One', emailVerified: true }
@@ -453,14 +455,54 @@ test('All login flows (Faculty Name+ID without PIN, Student Roll+AAPAR, Google, 
         assert.equal(stuSetup.status, 200);
         assert.equal((await stuSetup.json()).user.role, 'STUDENT');
 
-        // 5. Admin Login
+        // 5. Admin Login + Bulk Download Filter Forwarding
         const admRes = await fetch(`${base}/auth/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ mode: 'ADMIN', email: 'admin@cweb.edu', password: 'AdminPass#1' })
         });
         assert.equal(admRes.status, 200);
-        assert.equal((await admRes.json()).user.role, 'ADMIN');
+        const admJson = await admRes.json();
+        assert.equal(admJson.user.role, 'ADMIN');
+
+        let capturedBulkFilters = null;
+        db.queryAttachmentsForBulkDownload = async (filters) => {
+            capturedBulkFilters = filters;
+            return [];
+        };
+
+        const bulkForbidden = await fetch(`${base}/admin/bulk-download?role=STUDENT`, {
+            headers: { Authorization: `Bearer ${facLoginJson.token}` }
+        });
+        assert.equal(bulkForbidden.status, 403);
+
+        const bulkQuery = new URLSearchParams({
+            role: 'STUDENT',
+            sector: 'Co-curricular Activities',
+            category: 'Hackathon',
+            year: '2nd',
+            branch: 'AI&ML',
+            search: 'Student',
+            verified: 'true',
+            fromDate: '2025-01-01',
+            toDate: '2025-12-31'
+        });
+        const bulkRes = await fetch(`${base}/admin/bulk-download?${bulkQuery.toString()}`, {
+            headers: { Authorization: `Bearer ${admJson.token}` }
+        });
+        assert.equal(bulkRes.status, 404);
+        assert.deepEqual(capturedBulkFilters, {
+            ownerRole: 'STUDENT',
+            sector: 'Co-curricular Activities',
+            categorySlug: 'Hackathon',
+            year: '2nd',
+            branch: 'AI&ML',
+            search: 'Student',
+            userId: undefined,
+            verified: true,
+            fromDate: '2025-01-01',
+            toDate: '2025-12-31'
+        });
 
         // 6. Removed /verify/:id & protected /b2/* return 404 / 401
         const verifyGone = await fetch(`${base}/verify/abc123`);

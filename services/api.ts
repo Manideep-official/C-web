@@ -509,15 +509,27 @@ export const api = {
 
   async downloadBulkZip(params: {
     role?: 'ALL' | 'STUDENT' | 'FACULTY';
+    sector?: string;
     category?: string;
+    year?: string;
+    branch?: string;
+    search?: string;
     verified?: 'all' | 'true' | 'false';
     userId?: string;
+    fromDate?: string;
+    toDate?: string;
   }): Promise<Blob> {
     const query = new URLSearchParams();
     if (params.role && params.role !== 'ALL') query.set('role', params.role);
+    if (params.sector && params.sector !== 'ALL') query.set('sector', params.sector);
     if (params.category && params.category !== 'ALL') query.set('category', params.category);
+    if (params.year && params.year !== 'ALL') query.set('year', params.year);
+    if (params.branch && params.branch !== 'ALL') query.set('branch', params.branch);
+    if (params.search && params.search.trim()) query.set('search', params.search.trim());
     if (params.verified && params.verified !== 'all') query.set('verified', params.verified);
     if (params.userId) query.set('userId', params.userId);
+    if (params.fromDate) query.set('fromDate', params.fromDate);
+    if (params.toDate) query.set('toDate', params.toDate);
 
     const res = await fetchWithTimeout(
       `${API_URL}/admin/bulk-download?${query.toString()}`,

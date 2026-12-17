@@ -1114,12 +1114,29 @@ app.get('/admin/bulk-download', requireAuth, requireAdmin, async (req, res) => {
     try {
         const roleParam = req.query.role ? String(req.query.role).toUpperCase() : 'ALL';
         const ownerRole = roleParam === 'STUDENT' || roleParam === 'FACULTY' ? roleParam : undefined;
+        const sector = req.query.sector ? String(req.query.sector) : undefined;
         const categorySlug = req.query.category ? String(req.query.category) : undefined;
+        const year = req.query.year ? String(req.query.year) : undefined;
+        const branch = req.query.branch ? String(req.query.branch) : undefined;
+        const search = req.query.search ? String(req.query.search) : undefined;
         const userId = req.query.userId ? String(req.query.userId) : undefined;
         const verifiedParam = req.query.verified;
         const verified = verifiedParam === 'true' ? true : verifiedParam === 'false' ? false : undefined;
+        const fromDate = req.query.fromDate ? String(req.query.fromDate) : undefined;
+        const toDate = req.query.toDate ? String(req.query.toDate) : undefined;
 
-        const rows = await db.queryAttachmentsForBulkDownload({ ownerRole, categorySlug, userId, verified });
+        const rows = await db.queryAttachmentsForBulkDownload({
+            ownerRole,
+            sector,
+            categorySlug,
+            year,
+            branch,
+            search,
+            userId,
+            verified,
+            fromDate,
+            toDate
+        });
         if (rows.length === 0) {
             return res.status(404).json({ error: 'No matching attachments found for the selected filter.' });
         }

@@ -123,10 +123,14 @@ const MediaCarousel: React.FC<MediaCarouselProps> = ({ attachments, onOpen, size
 
 const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpdateUser, certificates, onUpdateCertificate, onLogout, notifications, onMarkNotificationsRead, onBulkImport, onForceSync, isSyncing }) => {
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [roleFilter, setRoleFilter] = useState<'ALL' | 'STUDENT' | 'FACULTY'>('ALL');
+  const [roleFilter, setRoleFilter] = useState<'STUDENT' | 'FACULTY'>('STUDENT');
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkVerifiedFilter, setBulkVerifiedFilter] = useState<'all' | 'true' | 'false'>('all');
+  const [bulkFromDate, setBulkFromDate] = useState('');
+  const [bulkToDate, setBulkToDate] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterYear, setFilterYear] = useState('ALL');
   const [filterBranch, setFilterBranch] = useState('ALL');
@@ -204,16 +208,73 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   );
   const studentMembersCount = useMemo(() => allMembers.filter(u => u.role === UserRole.STUDENT).length, [allMembers]);
   const facultyMembersCount = useMemo(() => allMembers.filter(u => u.role === UserRole.FACULTY).length, [allMembers]);
-  const students = useMemo(() => {
-    if (roleFilter === 'ALL') return allMembers;
-    return allMembers.filter(u => u.role === roleFilter);
-  }, [allMembers, roleFilter]);
+  const isFacultySection = roleFilter === 'FACULTY';
+  const students = useMemo(
+    () => allMembers.filter(u => u.role === (isFacultySection ? UserRole.FACULTY : UserRole.STUDENT)),
+    [allMembers, isFacultySection]
+  );
+
+  const certMatchesSectorAndCategory = (
+    c: Certificate,
+    sector: string,
+    category: string
+  ): boolean => {
+    const matchesSector =
+      sector === 'ALL' ||
+      (sector === 'Co-curricular Activities' || sector === 'Extracurricular Activities'
+        ? c.category === sector || ACTIVITY_CATEGORIES[sector].includes(c.type)
+        : FACULTY_ACTIVITY_CATEGORIES.some(
+            fc => fc.sector === sector && (c.type === fc.type || c.categorySlug === fc.slug)
+          ));
+    const matchesCategory =
+      category === 'ALL' ||
+      (c.categorySlug || c.type) === category ||
+      c.type === category ||
+      c.category === category;
+    return matchesSector && matchesCategory;
+  };
+
+  const certMatchesDateAndStatus = (
+    c: Certificate,
+    fromDate?: string,
+    toDate?: string,
+    verified: 'all' | 'true' | 'false' = 'all'
+  ): boolean => {
+    if (verified === 'true' && !c.verified) return false;
+    if (verified === 'false' && c.verified) return false;
+    if (!fromDate && !toDate) return true;
+    const certDate = new Date(c.fromDate);
+    if (fromDate && certDate < new Date(fromDate)) return false;
+    if (toDate) {
+      const end = new Date(toDate);
+      end.setHours(23, 59, 59, 999);
+      if (certDate > end) return false;
+    }
+    return true;
+  };
+
+  const departmentFilterOptions: SelectOption[] = useMemo(() => {
+    const base = ['CSE', 'ECE', 'EEE', 'MECH', 'CIVIL', 'AI&ML', 'CSD', 'CSM', 'IT'];
+    const dynamic = Array.from(
+      new Set(
+        students
+          .map(s => (s.branch || s.department || '').trim())
+          .filter(Boolean)
+      )
+    );
+    const merged = Array.from(new Set([...base, ...dynamic]));
+    return [
+      { value: 'ALL', label: isFacultySection ? 'All Departments' : 'All Branches' },
+      ...merged.map(dep => ({ value: dep, label: dep === 'AI&ML' ? 'AI & ML' : dep })),
+    ];
+  }, [students, isFacultySection]);
   
   // State Refs for Back Button
   const stateRef = useRef({
     viewingCert,
     expandedCert,
     showExportModal,
+    showBulkModal,
     showAboutModal,
     showLogoutConfirm,
     showNotifications,
@@ -223,9 +284,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
 
   useEffect(() => {
     stateRef.current = {
-      viewingCert, expandedCert, showExportModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId
+      viewingCert, expandedCert, showExportModal, showBulkModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId
     };
-  }, [viewingCert, expandedCert, showExportModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId]);
+  }, [viewingCert, expandedCert, showExportModal, showBulkModal, showAboutModal, showLogoutConfirm, showNotifications, isEditingUserYear, selectedStudentId]);
 
   // Mobile Native Back Button Handling
   useEffect(() => {
@@ -235,6 +296,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       const s = stateRef.current;
       if (s.viewingCert) setViewingCert(null);
       else if (s.expandedCert) setExpandedCert(null);
+      else if (s.showBulkModal) setShowBulkModal(false);
       else if (s.showExportModal) setShowExportModal(false);
       else if (s.showLogoutConfirm) setShowLogoutConfirm(false);
       else if (s.showAboutModal) setShowAboutModal(false);
@@ -261,28 +323,15 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         s.rollNumber.toLowerCase().includes(lowerSearch) ||
         (s.facultyId || '').toLowerCase().includes(lowerSearch);
       const studentCerts = activeCertificates.filter(c => c.studentId === s.id);
-      const matchesSector =
-        sectorFilter === 'ALL' ||
-        studentCerts.some(c => {
-          if (sectorFilter === 'Co-curricular Activities' || sectorFilter === 'Extracurricular Activities') {
-            return (
-              c.category === sectorFilter ||
-              ACTIVITY_CATEGORIES[sectorFilter].includes(c.type)
-            );
-          }
-          return FACULTY_ACTIVITY_CATEGORIES.some(
-            fc => fc.sector === sectorFilter && (c.type === fc.type || c.categorySlug === fc.slug)
-          );
-        });
-      const matchesCategory =
-        categoryFilter === 'ALL' ||
-        studentCerts.some(c => (c.categorySlug || c.type) === categoryFilter || c.type === categoryFilter || c.category === categoryFilter);
+      const matchesSectorAndCat =
+        (sectorFilter === 'ALL' && categoryFilter === 'ALL') ||
+        studentCerts.some(c => certMatchesSectorAndCategory(c, sectorFilter, categoryFilter));
       const matchesCertificates = studentCerts.some(c => c.title.toLowerCase().includes(lowerSearch));
       let matchesYear = true;
-      if (filterYear !== 'ALL') { matchesYear = (s.year || '').includes(filterYear); }
+      if (!isFacultySection && filterYear !== 'ALL') { matchesYear = (s.year || '').includes(filterYear); }
       let matchesBranch = true;
       if (filterBranch !== 'ALL') { matchesBranch = (s.branch || s.department || '') === filterBranch; }
-      return (matchesProfile || matchesCertificates) && matchesYear && matchesBranch && matchesSector && matchesCategory;
+      return (matchesProfile || matchesCertificates) && matchesYear && matchesBranch && matchesSectorAndCat;
     });
 
     return result.sort((a, b) => {
@@ -535,7 +584,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
    * Builds an array of row objects from certificates for a given set of students.
    * Each row includes every field, plus a "Month-Year" column for monthly grouping.
    */
-  const buildExportRows = (studentList: User[], certs: Certificate[]) => {
+  const buildExportRows = (studentList: User[], certs: Certificate[], includeEmptyMembers = true) => {
     const rows: Record<string, any>[] = [];
     let serialNo = 0;
 
@@ -544,15 +593,21 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         .filter(c => c.studentId === student.id)
         .sort((a, b) => new Date(a.fromDate).getTime() - new Date(b.fromDate).getTime());
 
+      const memberId = student.facultyId || student.rollNumber;
+      const memberDept = student.department || student.branch || '';
+      const memberYearOrDesignation = student.role === UserRole.FACULTY ? (student.designation || '') : (student.year || '');
+      const memberRoleLabel = student.role === UserRole.FACULTY ? 'Faculty' : 'Student';
+
       if (studentCerts.length === 0) {
-        // Include student even if they have no certs
+        if (!includeEmptyMembers) return;
         serialNo++;
         rows.push({
           'S.No': serialNo,
-          'Roll Number': student.rollNumber,
-          'Student Name': student.name,
-          'Department': student.department || '',
-          'Year': student.year || '',
+          'Role': memberRoleLabel,
+          'ID / Roll Number': memberId,
+          'Name': student.name,
+          'Department / Branch': memberDept,
+          'Year / Designation': memberYearOrDesignation,
           'Email': student.email || '',
           'Mobile': student.mobile || '',
           'Title': '',
@@ -580,10 +635,11 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
 
         rows.push({
           'S.No': serialNo,
-          'Roll Number': student.rollNumber,
-          'Student Name': student.name,
-          'Department': student.department || '',
-          'Year': student.year || '',
+          'Role': memberRoleLabel,
+          'ID / Roll Number': memberId,
+          'Name': student.name,
+          'Department / Branch': memberDept,
+          'Year / Designation': memberYearOrDesignation,
           'Email': student.email || '',
           'Mobile': student.mobile || '',
           'Title': cert.title,
@@ -672,17 +728,47 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     }
   };
 
+  const activeFilterTags = useMemo(() => {
+    const tags: string[] = [isFacultySection ? 'Section: Faculty' : 'Section: Students'];
+    if (sectorFilter !== 'ALL') tags.push(`Sector: ${sectorFilter}`);
+    if (categoryFilter !== 'ALL') tags.push(`Type: ${categoryFilter}`);
+    if (!isFacultySection && filterYear !== 'ALL') tags.push(`Year: ${filterYear}`);
+    if (filterBranch !== 'ALL') tags.push(`${isFacultySection ? 'Dept' : 'Branch'}: ${filterBranch}`);
+    if (searchTerm.trim()) tags.push(`Search: "${searchTerm.trim()}"`);
+    return tags;
+  }, [isFacultySection, sectorFilter, categoryFilter, filterYear, filterBranch, searchTerm]);
+
+  const matchingBulkSummary = useMemo(() => {
+    const targetIds = new Set(filteredStudents.map(s => s.id));
+    const matchingCerts = activeCertificates.filter(
+      c =>
+        targetIds.has(c.studentId) &&
+        certMatchesSectorAndCategory(c, sectorFilter, categoryFilter) &&
+        certMatchesDateAndStatus(c, bulkFromDate, bulkToDate, bulkVerifiedFilter)
+    );
+    const matchingMembers = new Set(matchingCerts.map(c => c.studentId)).size;
+    const totalFiles = matchingCerts.reduce((sum, c) => sum + (c.attachments?.length || 0), 0);
+    return {
+      members: matchingMembers,
+      posts: matchingCerts.length,
+      files: totalFiles,
+    };
+  }, [filteredStudents, activeCertificates, sectorFilter, categoryFilter, bulkFromDate, bulkToDate, bulkVerifiedFilter]);
+
   /**
-   * Export a single student's certificates as Excel
+   * Export a single member's certificates as Excel (respecting active sector/type filter if applied)
    */
   const handleExportStudent = (student: User) => {
-    const rows = buildExportRows([student], activeCertificates);
-    const safeName = student.rollNumber.replace(/[^a-zA-Z0-9]/g, '_');
+    const certs = activeCertificates.filter(
+      c => c.studentId === student.id && certMatchesSectorAndCategory(c, sectorFilter, categoryFilter)
+    );
+    const rows = buildExportRows([student], certs);
+    const safeName = (student.facultyId || student.rollNumber).replace(/[^a-zA-Z0-9]/g, '_');
     downloadExcel(rows, `${safeName}_${student.name.replace(/\s+/g, '_')}_Certificates.xlsx`);
   };
 
   /**
-   * Opens the Export All modal with date range picker
+   * Opens the Export modal with date range picker
    */
   const handleExportAll = () => {
     setExportFromDate('');
@@ -691,49 +777,75 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   };
 
   /**
-   * Actually runs the export with optional date filtering
+   * Actually runs the Excel export strictly following active Section/Filters + Date Range
    */
   const executeExportAll = () => {
-    const allStudents = students;
-    
-    // Filter certificates by date range if provided
-    let filteredCerts = activeCertificates;
+    const targetStudents = filteredStudents;
+    const targetIds = new Set(targetStudents.map(s => s.id));
+    const filteredCerts = activeCertificates.filter(
+      c =>
+        targetIds.has(c.studentId) &&
+        certMatchesSectorAndCategory(c, sectorFilter, categoryFilter) &&
+        certMatchesDateAndStatus(c, exportFromDate, exportToDate)
+    );
+
     let dateRangeLabel = 'All_Time';
-    
-    if (exportFromDate || exportToDate) {
-      filteredCerts = activeCertificates.filter(cert => {
-        const certDate = new Date(cert.fromDate);
-        if (exportFromDate && certDate < new Date(exportFromDate)) return false;
-        if (exportToDate) {
-          const toDateEnd = new Date(exportToDate);
-          toDateEnd.setHours(23, 59, 59, 999);
-          if (certDate > toDateEnd) return false;
-        }
-        return true;
-      });
-      
-      if (exportFromDate && exportToDate) {
-        dateRangeLabel = `${format(new Date(exportFromDate), 'dd-MMM-yyyy')}_to_${format(new Date(exportToDate), 'dd-MMM-yyyy')}`;
-      } else if (exportFromDate) {
-        dateRangeLabel = `From_${format(new Date(exportFromDate), 'dd-MMM-yyyy')}`;
-      } else if (exportToDate) {
-        dateRangeLabel = `Upto_${format(new Date(exportToDate), 'dd-MMM-yyyy')}`;
-      }
+    if (exportFromDate && exportToDate) {
+      dateRangeLabel = `${format(new Date(exportFromDate), 'dd-MMM-yyyy')}_to_${format(new Date(exportToDate), 'dd-MMM-yyyy')}`;
+    } else if (exportFromDate) {
+      dateRangeLabel = `From_${format(new Date(exportFromDate), 'dd-MMM-yyyy')}`;
+    } else if (exportToDate) {
+      dateRangeLabel = `Upto_${format(new Date(exportToDate), 'dd-MMM-yyyy')}`;
     }
 
-    const rows = buildExportRows(allStudents, filteredCerts);
-    downloadExcel(rows, `C-web_${dateRangeLabel}.xlsx`);
+    const hasCertFilter =
+      sectorFilter !== 'ALL' ||
+      categoryFilter !== 'ALL' ||
+      Boolean(exportFromDate) ||
+      Boolean(exportToDate);
+
+    const rows = buildExportRows(targetStudents, filteredCerts, !hasCertFilter);
+    if (rows.length === 0) {
+      showNotice('No records match the current filters and date range.', {
+        title: 'Nothing to Export',
+        tone: 'info',
+      });
+      return;
+    }
+
+    const sectionTag = isFacultySection ? 'Faculty' : 'Students';
+    const scopeTag =
+      categoryFilter !== 'ALL'
+        ? categoryFilter.replace(/[^a-zA-Z0-9]+/g, '_')
+        : sectorFilter !== 'ALL'
+        ? sectorFilter.replace(/[^a-zA-Z0-9]+/g, '_')
+        : 'All';
+
+    downloadExcel(rows, `C-web_${sectionTag}_${scopeTag}_${dateRangeLabel}.xlsx`);
     setShowExportModal(false);
   };
 
-  const handleBulkZipDownload = async () => {
+  const handleBulkZipDownload = async (overrideUserId?: string) => {
     setIsDownloadingZip(true);
     try {
       const blob = await api.downloadBulkZip({
         role: roleFilter,
+        sector: sectorFilter,
         category: categoryFilter,
+        year: !isFacultySection ? filterYear : 'ALL',
+        branch: filterBranch,
+        search: overrideUserId ? '' : searchTerm.trim(),
+        verified: overrideUserId ? 'all' : bulkVerifiedFilter,
+        userId: overrideUserId,
+        fromDate: overrideUserId ? '' : bulkFromDate,
+        toDate: overrideUserId ? '' : bulkToDate,
       });
-      const fileName = `c-web-${roleFilter.toLowerCase()}-${categoryFilter === 'ALL' ? 'all' : categoryFilter}.zip`;
+      const safeTag = (categoryFilter !== 'ALL' ? categoryFilter : sectorFilter !== 'ALL' ? sectorFilter : 'all')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-');
+      const fileName = overrideUserId
+        ? `c-web-member-${overrideUserId}-${safeTag}.zip`
+        : `c-web-${roleFilter.toLowerCase()}-${safeTag}.zip`;
       if (Capacitor.isNativePlatform()) {
         const reader = new FileReader();
         reader.onloadend = async () => {
@@ -754,8 +866,9 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         a.click();
         URL.revokeObjectURL(url);
       }
+      setShowBulkModal(false);
     } catch (e: any) {
-      showNotice(e?.message || 'Bulk download failed.', { tone: 'error' });
+      showNotice(e?.message || 'No matching files found for the selected filters.', { tone: 'error' });
     } finally {
       setIsDownloadingZip(false);
     }
@@ -875,11 +988,10 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                     </div>
                 </div>
 
-                {/* Role Classification Tabs + Bulk ZIP */}
+                {/* Section Switcher: Students vs Faculty + Bulk ZIP */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="inline-flex bg-white p-1 rounded-xl border border-zinc-200 shadow-sm overflow-x-auto max-w-full">
                     {([
-                      { key: 'ALL', label: `All (${allMembers.length})` },
                       { key: 'STUDENT', label: `Students (${studentMembersCount})` },
                       { key: 'FACULTY', label: `Faculty (${facultyMembersCount})` },
                     ] as const).map((tab) => (
@@ -889,9 +1001,12 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                           setRoleFilter(tab.key);
                           setSectorFilter('ALL');
                           setCategoryFilter('ALL');
+                          setFilterYear('ALL');
+                          setFilterBranch('ALL');
+                          setSearchTerm('');
                           setSelectedStudentId(null);
                         }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 whitespace-nowrap ${
                           roleFilter === tab.key
                             ? 'bg-[#EC691F] text-white shadow-sm'
                             : 'text-zinc-600 hover:bg-zinc-50'
@@ -903,10 +1018,10 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                   </div>
 
                   <button
-                    onClick={handleBulkZipDownload}
+                    onClick={() => setShowBulkModal(true)}
                     disabled={isDownloadingZip}
                     className="px-3.5 py-2 rounded-xl bg-[#EC691F] hover:bg-[#D35814] disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 shadow-sm"
-                    title="Bulk download organized files (.zip)"
+                    title="Bulk download filtered files (.zip)"
                   >
                     {isDownloadingZip ? <Loader2 size={14} className="animate-spin" /> : <FolderDown size={14} />}
                     Bulk Download (.zip)
@@ -917,7 +1032,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 <div className="bg-white p-2.5 rounded-2xl border border-zinc-200 shadow-sm flex flex-col lg:flex-row gap-2">
                     <div className="relative flex-1">
                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" size={16} />
-                       <input type="text" placeholder="Search students or faculty..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2.5 bg-zinc-50 hover:bg-zinc-100 focus:bg-white focus:ring-2 focus:ring-[#EC691F]/20 rounded-xl outline-none text-sm transition-colors" />
+                       <input type="text" placeholder={isFacultySection ? 'Search faculty by name, ID, title...' : 'Search students by name, roll no, title...'} value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full pl-9 pr-4 py-2.5 bg-zinc-50 hover:bg-zinc-100 focus:bg-white focus:ring-2 focus:ring-[#EC691F]/20 rounded-xl outline-none text-sm transition-colors" />
                     </div>
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                         <CustomSelect
@@ -941,48 +1056,39 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                           className="col-span-2 sm:w-52"
                           searchable
                         />
+                        {!isFacultySection && (
+                          <CustomSelect
+                            title="Filter by Year"
+                            value={filterYear}
+                            onChange={setFilterYear}
+                            className="sm:w-32"
+                            options={[
+                              { value: 'ALL', label: 'All Years' },
+                              { value: '1st', label: '1st Year' },
+                              { value: '2nd', label: '2nd Year' },
+                              { value: '3rd', label: '3rd Year' },
+                              { value: '4th', label: '4th Year' },
+                              { value: 'Passed Out', label: 'Passed Out' },
+                            ]}
+                          />
+                        )}
                         <CustomSelect
-                          title="Filter by Year"
-                          value={filterYear}
-                          onChange={setFilterYear}
-                          className="sm:w-32"
-                          options={[
-                            { value: 'ALL', label: 'All Years' },
-                            { value: '1st', label: '1st Year' },
-                            { value: '2nd', label: '2nd Year' },
-                            { value: '3rd', label: '3rd Year' },
-                            { value: '4th', label: '4th Year' },
-                            { value: 'Passed Out', label: 'Passed Out' },
-                          ]}
-                        />
-                        <CustomSelect
-                          title="Filter by Branch"
+                          title={isFacultySection ? 'Filter by Department' : 'Filter by Branch'}
                           value={filterBranch}
                           onChange={setFilterBranch}
                           className="sm:w-36"
-                          options={[
-                            { value: 'ALL', label: 'All Branches' },
-                            { value: 'CSE', label: 'CSE' },
-                            { value: 'ECE', label: 'ECE' },
-                            { value: 'EEE', label: 'EEE' },
-                            { value: 'MECH', label: 'MECH' },
-                            { value: 'CIVIL', label: 'CIVIL' },
-                            { value: 'AI&ML', label: 'AI & ML' },
-                            { value: 'CSD', label: 'CSD' },
-                            { value: 'CSM', label: 'CSM' },
-                            { value: 'IT', label: 'IT' },
-                          ]}
+                          options={departmentFilterOptions}
                         />
                         <CustomSelect
-                          title="Sort Members"
+                          title={isFacultySection ? 'Sort Faculty' : 'Sort Students'}
                           value={sortBy}
                           onChange={setSortBy}
                           className="col-span-2 sm:w-36"
                           options={[
                             { value: 'NAME', label: 'Sort by Name' },
-                            { value: 'ROLL_NUMBER', label: 'Sort by ID' },
-                            { value: 'TOTAL_CERTS', label: 'Total Items' },
-                            { value: 'PRIZES_WON', label: 'Prizes Won' },
+                            { value: 'ROLL_NUMBER', label: isFacultySection ? 'Sort by Faculty ID' : 'Sort by Roll No' },
+                            { value: 'TOTAL_CERTS', label: isFacultySection ? 'Total Submissions' : 'Total Achievements' },
+                            { value: 'PRIZES_WON', label: 'Prizes / Ranks' },
                           ]}
                         />
                     </div>
@@ -992,30 +1098,41 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-x-auto">
                    <table className="w-full text-left border-collapse">
                        <thead className="bg-zinc-50 border-b border-zinc-200 text-[11px] font-bold text-zinc-500 uppercase">
-                          <tr><th className="px-3.5 sm:px-6 py-3">Member</th><th className="px-2 sm:px-6 py-3 text-center">Items</th><th className="px-2 sm:px-6 py-3 text-center">Prizes</th><th className="px-2 sm:px-4 py-3"></th></tr>
+                          <tr><th className="px-3.5 sm:px-6 py-3">{isFacultySection ? 'Faculty Member' : 'Student'}</th><th className="px-2 sm:px-6 py-3 text-center">{isFacultySection ? 'Submissions' : 'Achievements'}</th><th className="px-2 sm:px-6 py-3 text-center">{isFacultySection ? 'Verified' : 'Prizes'}</th><th className="px-2 sm:px-4 py-3"></th></tr>
                        </thead>
                        <tbody className="divide-y divide-zinc-100 text-sm">
-                          {filteredStudents.map(student => {
-                             const studentCerts = activeCertificates.filter(c => c.studentId === student.id);
-                             const prizesWon = studentCerts.filter(c => c.achievementLevel && c.achievementLevel.trim() !== '').length;
+                          {filteredStudents.length === 0 ? (
+                            <tr>
+                              <td colSpan={4} className="px-6 py-10 text-center text-xs text-zinc-400">
+                                No {isFacultySection ? 'faculty members' : 'students'} match the active filters.
+                              </td>
+                            </tr>
+                          ) : filteredStudents.map(student => {
+                             const studentCerts = activeCertificates.filter(
+                               c => c.studentId === student.id && certMatchesSectorAndCategory(c, sectorFilter, categoryFilter)
+                             );
+                             const secondaryCount = isFacultySection
+                               ? studentCerts.filter(c => c.verified).length
+                               : studentCerts.filter(c => c.achievementLevel && c.achievementLevel.trim() !== '').length;
                              return (
                              <tr key={student.id} onClick={() => setSelectedStudentId(student.id)} className={`cursor-pointer transition-colors ${selectedStudentId === student.id ? 'bg-[#FFF4EC]' : 'hover:bg-zinc-50'}`}>
                                 <td className="px-3.5 sm:px-6 py-3.5">
                                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                                       <div className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center font-bold text-xs ${student.role === UserRole.FACULTY ? 'bg-[#EC691F] text-white' : 'bg-[#FFF4EC] text-[#B8490D] border border-[#FAD4BD]'}`}>{student.name.charAt(0)}</div>
                                       <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                          <p className="font-bold text-zinc-900 truncate max-w-[140px] sm:max-w-none">{student.name}</p>
-                                          <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${student.role === UserRole.FACULTY ? 'bg-[#FFF4EC] text-[#B8490D] border border-[#FAD4BD]' : 'bg-zinc-100 text-zinc-700'}`}>
-                                            {student.role === UserRole.FACULTY ? 'Faculty' : 'Student'}
-                                          </span>
-                                        </div>
-                                        <p className="text-xs text-zinc-500 truncate">{student.facultyId || student.rollNumber}{student.designation ? ` • ${student.designation}` : ''}</p>
+                                        <p className="font-bold text-zinc-900 truncate max-w-[160px] sm:max-w-none">{student.name}</p>
+                                        <p className="text-xs text-zinc-500 truncate">
+                                          {student.facultyId || student.rollNumber}
+                                          {student.branch || student.department ? ` • ${student.branch || student.department}` : ''}
+                                          {isFacultySection
+                                            ? (student.designation ? ` • ${student.designation}` : '')
+                                            : (student.year ? ` • ${student.year}` : '')}
+                                        </p>
                                       </div>
                                    </div>
                                 </td>
                                 <td className="px-2 sm:px-6 py-3.5 text-center"><span className="px-2 py-0.5 bg-zinc-100 text-zinc-800 rounded text-xs font-bold">{studentCerts.length}</span></td>
-                                <td className="px-2 sm:px-6 py-3.5 text-center"><span className="px-2 py-0.5 bg-[#FFF4EC] text-[#B8490D] rounded text-xs font-bold">{prizesWon}</span></td>
+                                <td className="px-2 sm:px-6 py-3.5 text-center"><span className="px-2 py-0.5 bg-[#FFF4EC] text-[#B8490D] rounded text-xs font-bold">{secondaryCount}</span></td>
                                 <td className="px-2 sm:px-4 py-3.5 text-right"><ChevronRight size={16} className="text-zinc-400 inline" /></td>
                              </tr>
                           )})}
@@ -1054,13 +1171,20 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                         </button>
                         <button 
                             onClick={() => handleExportStudent(selectedStudent)}  
-                            className="flex items-center gap-1 px-2.5 py-1.5 bg-[#EC691F] hover:bg-[#D35814] rounded-lg text-xs font-bold text-white transition-colors"
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 rounded-lg text-xs font-bold text-white transition-colors"
                         >
-                            <Download size={14} /> Export
+                            <FileSpreadsheet size={14} /> Excel
+                        </button>
+                        <button 
+                            onClick={() => handleBulkZipDownload(selectedStudent.id)}
+                            disabled={isDownloadingZip}
+                            className="flex items-center gap-1 px-2.5 py-1.5 bg-[#EC691F] hover:bg-[#D35814] disabled:opacity-60 rounded-lg text-xs font-bold text-white transition-colors"
+                        >
+                            <FolderDown size={14} /> Files (.zip)
                         </button>
                     </div>
                     <div className="mt-3">
-                        <p className="text-xs sm:text-sm text-zinc-600 font-medium">{selectedStudent.facultyId || selectedStudent.rollNumber} • {selectedStudent.branch || selectedStudent.department || 'N/A'} • {selectedStudent.year || 'N/A'}</p>
+                        <p className="text-xs sm:text-sm text-zinc-600 font-medium">{selectedStudent.facultyId || selectedStudent.rollNumber} • {selectedStudent.branch || selectedStudent.department || 'N/A'} • {selectedStudent.role === UserRole.FACULTY ? (selectedStudent.designation || 'Faculty') : (selectedStudent.year || 'N/A')}</p>
                         {(selectedStudent.email || selectedStudent.mobile) && (
                             <p className="text-xs text-zinc-500 mt-1 break-all">
                                 {selectedStudent.email && <span>{selectedStudent.email}</span>}
@@ -1311,20 +1435,31 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
             </div>
          )}
 
-         {/* --- EXPORT DATE RANGE MODAL --- */}
+         {/* --- EXPORT EXCEL MODAL --- */}
          {showExportModal && (
            <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
              <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
                <div className="px-5 py-4 bg-[#EC691F] text-white flex justify-between items-center">
                  <div>
-                   <h3 className="font-bold text-lg">Export All Data</h3>
-                   <p className="text-xs text-white/85 mt-0.5">Select a date range or export all records</p>
+                   <h3 className="font-bold text-lg">Export Filtered Excel</h3>
+                   <p className="text-xs text-white/85 mt-0.5">Exports records matching active section &amp; filters</p>
                  </div>
                  <button onClick={() => setShowExportModal(false)} className="p-1.5 hover:bg-white/15 rounded-full text-white">
                    <X size={18} />
                  </button>
                </div>
-               <div className="p-5 pb-[calc(1.25rem+var(--sab))] space-y-5">
+               <div className="p-5 pb-[calc(1.25rem+var(--sab))] space-y-4">
+                 <div className="bg-[#FFF4EC] rounded-xl p-3 border border-[#FAD4BD]">
+                   <p className="text-[11px] font-bold text-[#B8490D] uppercase tracking-wider mb-1.5">Active Filters Applied</p>
+                   <div className="flex flex-wrap gap-1.5">
+                     {activeFilterTags.map(tag => (
+                       <span key={tag} className="px-2 py-0.5 rounded-md bg-white border border-[#FAD4BD] text-[11px] font-semibold text-zinc-700">
+                         {tag}
+                       </span>
+                     ))}
+                   </div>
+                 </div>
+
                  <div className="grid grid-cols-2 gap-3">
                    <div>
                      <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1.5">From Date</label>
@@ -1346,8 +1481,8 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                    </div>
                  </div>
 
-                 <div className="bg-zinc-50 rounded-xl p-3.5 border border-zinc-200/80">
-                   <p className="text-xs text-zinc-500"><strong className="text-zinc-700">Tip:</strong> Leave both dates empty to export ALL records.</p>
+                 <div className="bg-zinc-50 rounded-xl p-3 border border-zinc-200/80">
+                   <p className="text-xs text-zinc-500"><strong className="text-zinc-700">Scope:</strong> Exporting across <strong className="text-zinc-800">{filteredStudents.length}</strong> matching {isFacultySection ? 'faculty member(s)' : 'student(s)'}. Leave dates empty for all-time within these filters.</p>
                  </div>
 
                  <div className="flex gap-3 pt-1">
@@ -1362,6 +1497,104 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                      className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white text-sm font-bold transition-colors flex items-center justify-center gap-2"
                    >
                      <Download size={16} /> Download Excel
+                   </button>
+                 </div>
+               </div>
+             </div>
+           </div>
+         )}
+
+         {/* --- BULK ZIP DOWNLOAD MODAL --- */}
+         {showBulkModal && (
+           <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4">
+             <div className="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-200">
+               <div className="px-5 py-4 bg-[#EC691F] text-white flex justify-between items-center">
+                 <div>
+                   <h3 className="font-bold text-lg">Bulk Download (.zip)</h3>
+                   <p className="text-xs text-white/85 mt-0.5">Download certificate &amp; evidence files matching your filters</p>
+                 </div>
+                 <button onClick={() => setShowBulkModal(false)} className="p-1.5 hover:bg-white/15 rounded-full text-white">
+                   <X size={18} />
+                 </button>
+               </div>
+               <div className="p-5 pb-[calc(1.25rem+var(--sab))] space-y-4">
+                 <div className="bg-[#FFF4EC] rounded-xl p-3 border border-[#FAD4BD]">
+                   <p className="text-[11px] font-bold text-[#B8490D] uppercase tracking-wider mb-1.5">Active Filters Applied</p>
+                   <div className="flex flex-wrap gap-1.5">
+                     {activeFilterTags.map(tag => (
+                       <span key={tag} className="px-2 py-0.5 rounded-md bg-white border border-[#FAD4BD] text-[11px] font-semibold text-zinc-700">
+                         {tag}
+                       </span>
+                     ))}
+                   </div>
+                 </div>
+
+                 <div>
+                   <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1.5">Verification Status</label>
+                   <div className="grid grid-cols-3 gap-2">
+                     {([
+                       { key: 'all', label: 'All Files' },
+                       { key: 'true', label: 'Verified Only' },
+                       { key: 'false', label: 'Pending Only' },
+                     ] as const).map(opt => (
+                       <button
+                         key={opt.key}
+                         type="button"
+                         onClick={() => setBulkVerifiedFilter(opt.key)}
+                         className={`py-2 px-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                           bulkVerifiedFilter === opt.key
+                             ? 'bg-[#EC691F] text-white border-[#EC691F]'
+                             : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100'
+                         }`}
+                       >
+                         {opt.label}
+                       </button>
+                     ))}
+                   </div>
+                 </div>
+
+                 <div className="grid grid-cols-2 gap-3">
+                   <div>
+                     <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1.5">From Date</label>
+                     <input
+                       type="date"
+                       value={bulkFromDate}
+                       onChange={e => setBulkFromDate(e.target.value)}
+                       className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm focus:border-[#EC691F] outline-none"
+                     />
+                   </div>
+                   <div>
+                     <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1.5">To Date</label>
+                     <input
+                       type="date"
+                       value={bulkToDate}
+                       onChange={e => setBulkToDate(e.target.value)}
+                       className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm focus:border-[#EC691F] outline-none"
+                     />
+                   </div>
+                 </div>
+
+                 <div className="bg-zinc-50 rounded-xl p-3 border border-zinc-200/80 flex items-center justify-between text-xs">
+                   <span className="text-zinc-600 font-medium">Matching ZIP payload:</span>
+                   <span className="font-bold text-zinc-900">
+                     {matchingBulkSummary.members} {isFacultySection ? 'faculty' : 'students'} • {matchingBulkSummary.posts} posts • {matchingBulkSummary.files} files
+                   </span>
+                 </div>
+
+                 <div className="flex gap-3 pt-1">
+                   <button
+                     onClick={() => setShowBulkModal(false)}
+                     className="flex-1 min-h-[44px] py-2.5 rounded-xl border border-zinc-200 text-sm font-bold text-zinc-600 hover:bg-zinc-50 transition-colors"
+                   >
+                     Cancel
+                   </button>
+                   <button
+                     onClick={() => handleBulkZipDownload()}
+                     disabled={isDownloadingZip || matchingBulkSummary.files === 0}
+                     className="flex-1 min-h-[44px] py-2.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] disabled:opacity-50 text-white text-sm font-bold transition-colors flex items-center justify-center gap-2"
+                   >
+                     {isDownloadingZip ? <Loader2 size={16} className="animate-spin" /> : <FolderDown size={16} />}
+                     {isDownloadingZip ? 'Packaging...' : 'Download ZIP'}
                    </button>
                  </div>
                </div>
