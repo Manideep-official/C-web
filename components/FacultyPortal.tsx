@@ -11,6 +11,7 @@ import { PortalSidebarDrawer } from './PortalSidebarDrawer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { openAttachmentSafely } from '../services/api';
 import { isRemoteUrl } from '../services/persistence';
+import { showNotice } from '../services/notify';
 import {
   Plus,
   Edit2,
@@ -310,7 +311,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                         {cert.attachments[0]?.url && isRemoteUrl(cert.attachments[0].url) && (
                           <button
                             type="button"
-                            onClick={() => openAttachmentSafely(cert.attachments[0].url).catch((e) => alert(e?.message || 'Unable to open attachment.'))}
+                            onClick={() => openAttachmentSafely(cert.attachments[0].url).catch((e) => showNotice(e?.message || 'Unable to open attachment.', { tone: 'error' }))}
                             className="p-2 rounded-lg bg-zinc-100 hover:bg-[#FFF4EC] text-zinc-600 hover:text-[#EC691F]"
                             title="Open Attachment"
                           >

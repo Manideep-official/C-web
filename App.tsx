@@ -19,6 +19,8 @@ import {
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { Capacitor } from '@capacitor/core';
 import { LaunchSplash } from './components/LaunchSplash';
+import { AppNoticeHost } from './components/AppNoticeHost';
+import { showNotice } from './services/notify';
 
 const mergeCertificates = (localCerts: Certificate[], serverCerts: Certificate[]): Certificate[] => {
   const localMap = new Map<string, Certificate>();
@@ -361,7 +363,7 @@ const App: React.FC = () => {
         const saved = await api.createCertificate(newCert);
         setCertificates(prev => prev.map(c => (c.id === newCert.id || c.id === saved.id ? saved : c)));
       } catch (e: any) {
-        alert(e?.message || 'Failed to save certificate to server.');
+        showNotice(e?.message || 'Failed to save certificate to server.', { tone: 'error' });
       }
     }
   };
@@ -386,7 +388,7 @@ const App: React.FC = () => {
       }
     } catch (e: any) {
       console.error('Failed to update certificate:', e);
-      alert(e?.message || 'Failed to update certificate on server.');
+      showNotice(e?.message || 'Failed to update certificate on server.', { tone: 'error' });
     }
   };
 
@@ -398,7 +400,7 @@ const App: React.FC = () => {
         await api.deleteCertificate(certId);
       } catch (e: any) {
         console.error('Failed to delete certificate:', e);
-        alert(e?.message || 'Failed to delete certificate on server.');
+        showNotice(e?.message || 'Failed to delete certificate on server.', { tone: 'error' });
       }
     }
   };
@@ -428,7 +430,7 @@ const App: React.FC = () => {
         setUsers(prev => prev.map(u => (u.id === saved.id ? saved : u)));
       } catch (e: any) {
         console.error('Failed to update user:', e);
-        alert(e?.message || 'Failed to update student profile.');
+        showNotice(e?.message || 'Failed to update student profile.', { tone: 'error' });
       }
     }
   };
@@ -478,7 +480,7 @@ const App: React.FC = () => {
       }
     } catch (e) {
       console.error('Force sync failed:', e);
-      alert('Failed to reach server. Please check your connection or login again.');
+      showNotice('Failed to reach server. Please check your connection or login again.', { tone: 'error' });
     } finally {
       setIsForceSyncing(false);
     }
@@ -510,14 +512,22 @@ const App: React.FC = () => {
       });
       setNotifications(prev => [...bulkNotifs, ...prev]);
 
-      alert(`Bulk Import Successful!\n\nProcessed ${savedUsers.length} Students\nAdded ${savedCerts.length} Certificates`);
+      showNotice(`Bulk Import Successful!\nProcessed ${savedUsers.length} users, added ${savedCerts.length} records.`, {
+        title: 'Import Complete',
+        tone: 'success',
+      });
     } catch (e: any) {
-      alert(e?.message || 'Bulk import failed.');
+      showNotice(e?.message || 'Bulk import failed.', { tone: 'error' });
     }
   };
 
   if (!isDataLoaded) {
-    return <LaunchSplash />;
+    return (
+      <>
+        <LaunchSplash />
+        <AppNoticeHost />
+      </>
+    );
   }
 
   const splashOverlay = !splashHidden ? (
@@ -528,6 +538,7 @@ const App: React.FC = () => {
     return (
       <>
         {splashOverlay}
+        <AppNoticeHost />
         <Auth onLogin={handleLogin} existingUsers={users} />
       </>
     );
@@ -536,6 +547,7 @@ const App: React.FC = () => {
   return (
     <div className="font-sans">
       {splashOverlay}
+      <AppNoticeHost />
       {authState.user.role === UserRole.STUDENT ? (
         <StudentDashboard
           user={authState.user}

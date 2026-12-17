@@ -5,6 +5,7 @@ import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, 
 import { ACTIVITY_CATEGORIES, FACULTY_ACTIVITY_CATEGORIES, FACULTY_SECTORS } from '../constants';
 import { format, getYear } from 'date-fns';
 import { api, openAttachmentSafely } from '../services/api';
+import { showNotice } from '../services/notify';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect, SelectOption } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
@@ -143,10 +144,11 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
   // State for Detailed View Modal
   const [expandedCert, setExpandedCert] = useState<Certificate | null>(null);
 
-  // State for Export Date Range Modal, About Modal & Logout Confirmation
+  // State for Export Date Range Modal, About Modal, Verify Confirm & Logout Confirmation
   const [showExportModal, setShowExportModal] = useState(false);
   const [showAboutModal, setShowAboutModal] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [verifyAllTargets, setVerifyAllTargets] = useState<Certificate[] | null>(null);
   const [exportFromDate, setExportFromDate] = useState('');
   const [exportToDate, setExportToDate] = useState('');
 
@@ -387,21 +389,17 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
     const unverifiedCerts = selectedStudentCerts.filter(c => !c.verified);
     
     if (unverifiedCerts.length === 0) {
-      alert("All certificates for this student are already verified.");
+      showNotice('All certificates for this student are already verified.', { tone: 'info' });
       return;
     }
     
-    if (confirm(`Are you sure you want to verify ${unverifiedCerts.length} certificates for ${selectedStudent.name}?`)) {
-      unverifiedCerts.forEach(cert => {
-        onUpdateCertificate({ ...cert, verified: true });
-      });
-    }
+    setVerifyAllTargets(unverifiedCerts);
   };
 
   const handleBackup = async () => {
       if (onForceSync) {
           await onForceSync();
-          alert("Synced latest records!");
+          showNotice('Synced latest records!', { title: 'Sync Complete', tone: 'success' });
       }
   }
 
@@ -424,7 +422,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         const data = XLSX.utils.sheet_to_json(ws);
         
         if (data.length === 0) {
-            alert("Excel sheet appears empty.");
+            showNotice('Excel sheet appears empty.', { tone: 'error' });
             return;
         }
 
@@ -516,12 +514,12 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                 onBulkImport(importedUsers, importedCerts);
             }
         } else {
-            alert("No valid data found. Check column headers (Roll Number, Title, etc).");
+            showNotice('No valid data found. Check column headers (Roll Number, Title, etc).', { tone: 'error' });
         }
 
       } catch (err) {
           console.error(err);
-          alert("Failed to parse Excel file.");
+          showNotice('Failed to parse Excel file.', { tone: 'error' });
       }
       
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -615,7 +613,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
    */
   const downloadExcel = async (rows: Record<string, any>[], fileName: string) => {
     if (rows.length === 0) {
-      alert('No data to export.');
+      showNotice('No data to export.', { tone: 'info' });
       return;
     }
 
@@ -664,10 +662,10 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
           data: base64,
           directory: Directory.Documents,
         });
-        alert(`Saved ${fileName} to Documents folder.`);
+        showNotice(`Saved ${fileName} to Documents folder.`, { title: 'Exported', tone: 'success' });
       } catch (err) {
         console.error("Error saving Excel:", err);
-        alert("Failed to save Excel file to device.");
+        showNotice('Failed to save Excel file to device.', { tone: 'error' });
       }
     } else {
       XLSX.writeFile(wb, fileName);
@@ -745,7 +743,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
             data: base64,
             directory: Directory.Documents,
           });
-          alert(`Saved ${fileName} to Documents folder.`);
+          showNotice(`Saved ${fileName} to Documents folder.`, { title: 'Downloaded', tone: 'success' });
         };
         reader.readAsDataURL(blob);
       } else {
@@ -757,7 +755,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         URL.revokeObjectURL(url);
       }
     } catch (e: any) {
-      alert(e?.message || 'Bulk download failed.');
+      showNotice(e?.message || 'Bulk download failed.', { tone: 'error' });
     } finally {
       setIsDownloadingZip(false);
     }
@@ -1215,7 +1213,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                             expandedCert.attachments.every(a => a.type === 'document') ? (
                               <div className="mb-5 space-y-2">
                                 {expandedCert.attachments.map((att, idx) => (
-                                  <button key={att.id} type="button" onClick={() => openAttachmentSafely(att.url).catch((e) => alert(e?.message || 'Unable to open document.'))} className="w-full text-left flex items-center justify-between p-3.5 bg-[#FFF4EC] rounded-xl border border-[#FAD4BD] text-[#B8490D] font-bold text-sm hover:bg-[#FFE8D6]">
+                                  <button key={att.id} type="button" onClick={() => openAttachmentSafely(att.url).catch((e) => showNotice(e?.message || 'Unable to open document.', { tone: 'error' }))} className="w-full text-left flex items-center justify-between p-3.5 bg-[#FFF4EC] rounded-xl border border-[#FAD4BD] text-[#B8490D] font-bold text-sm hover:bg-[#FFE8D6]">
                                     <span className="flex items-center gap-2 min-w-0 truncate"><FileText size={18} className="flex-shrink-0" /> {att.fileName || `Document ${idx + 1}`}</span>
                                     <span className="flex-shrink-0 ml-2">Open</span>
                                   </button>
@@ -1374,6 +1372,25 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       </div>
 
       <AboutOctoideModal isOpen={showAboutModal} onClose={() => setShowAboutModal(false)} />
+
+      <ConfirmDialog
+        isOpen={Boolean(verifyAllTargets && verifyAllTargets.length > 0)}
+        variant="logout"
+        title="Verify Certificates?"
+        message={
+          selectedStudent && verifyAllTargets
+            ? `Mark ${verifyAllTargets.length} unverified record(s) for ${selectedStudent.name} as verified?`
+            : ''
+        }
+        confirmLabel="Yes, Verify All"
+        onCancel={() => setVerifyAllTargets(null)}
+        onConfirm={() => {
+          if (verifyAllTargets) {
+            verifyAllTargets.forEach((cert) => onUpdateCertificate({ ...cert, verified: true }));
+          }
+          setVerifyAllTargets(null);
+        }}
+      />
 
       <ConfirmDialog
         isOpen={showLogoutConfirm}

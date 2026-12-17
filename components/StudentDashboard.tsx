@@ -4,6 +4,7 @@ import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2,
 import { format, isSameMonth, compareDesc } from 'date-fns';
 import { api } from '../services/api'; 
 import { saveFileLocal } from '../services/persistence';
+import { showNotice } from '../services/notify';
 import { ACTIVITY_CATEGORIES } from '../constants';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect, SelectOption } from './CustomSelect';
@@ -387,7 +388,25 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       );
       setSelectedCertId(null);
     } catch (err: any) {
-      alert(err?.message || 'Student not found with this Roll Number');
+      if (err?.isRouteMissing) {
+        const found = allUsers.find(
+          (u) => u.rollNumber.toUpperCase() === q.toUpperCase() && u.role === 'STUDENT'
+        );
+        if (found) {
+          setSearchedUser(found);
+          setSearchedUserCertificates(
+            certificates
+              .filter((c) => c.studentId === found.id && !c.isDeleted)
+              .sort((a, b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate)))
+          );
+          setSelectedCertId(null);
+          return;
+        }
+      }
+      showNotice(err?.message || 'Student not found with this Roll Number', {
+        title: 'Not Found',
+        tone: 'error',
+      });
       setSearchedUser(null);
       setSearchedUserCertificates([]);
     } finally {
@@ -411,7 +430,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
         res.certificates.sort((a, b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate)))
       );
     } catch (_) {
-      alert('Failed to refresh student records.');
+      showNotice('Failed to refresh student records.', { tone: 'error' });
     } finally {
       setIsSyncingStudent(false);
     }
@@ -501,7 +520,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     const maxBytes = 25 * 1024 * 1024;
     const files = rawFiles.filter((f) => {
       if (f.size > maxBytes) {
-        alert(`${f.name} exceeds the 25 MB upload limit.`);
+        showNotice(`${f.name} exceeds the 25 MB upload limit.`, { tone: 'error' });
         return false;
       }
       return true;
@@ -563,8 +582,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
 
   const handleSubmitCertificate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!formData.type) { alert("Please select an Activity Type"); return; }
-    if (attachments.length === 0) { alert("Upload at least one file."); return; }
+    if (!formData.type) { showNotice('Please select an Activity Type.', { tone: 'error' }); return; }
+    if (attachments.length === 0) { showNotice('Please upload at least one file.', { tone: 'error' }); return; }
     if (isSubmitting) return;
 
     setIsSubmitting(true);

@@ -464,15 +464,44 @@ async function getUsersForRequester(requester) {
 }
 
 async function searchStudentByRollPublic(rollNumber) {
+    const cleanRoll = String(rollNumber || '').trim();
+    if (!cleanRoll) return null;
+
     const [rows] = await pool.execute(
         'SELECT * FROM users WHERE UPPER(roll_number) = UPPER(?) AND role = ? LIMIT 1',
-        [String(rollNumber || '').trim(), 'STUDENT']
+        [cleanRoll, 'STUDENT']
     );
-    if (!rows[0]) return null;
-    const student = mapUserRow(rows[0], { sanitize: true });
-    student.bio = rows[0].bio || '';
-    const certs = await getCertificates({ studentId: student.id, ownerRole: 'STUDENT' });
-    return { user: student, certificates: certs };
+    if (rows[0]) {
+        const student = mapUserRow(rows[0], { sanitize: true });
+        student.bio = rows[0].bio || '';
+        const certs = await getCertificates({ studentId: student.id, ownerRole: 'STUDENT' });
+        return { user: student, certificates: certs };
+    }
+
+    // Also resolve valid college students who haven't signed in on the portal yet
+    const [validRows] = await pool.execute(
+        `SELECT roll_number, name, department FROM valid_accounts WHERE account_type = 'STUDENT' AND UPPER(roll_number) = UPPER(?) LIMIT 1`,
+        [cleanRoll]
+    );
+    if (!validRows[0]) return null;
+
+    const valid = validRows[0];
+    return {
+        user: {
+            id: 's_' + valid.roll_number.toLowerCase().replace(/[^a-z0-9]/g, ''),
+            name: valid.name && valid.name !== 'Student' ? valid.name : valid.roll_number,
+            email: '',
+            emailVerified: false,
+            rollNumber: valid.roll_number,
+            role: 'STUDENT',
+            department: valid.department || '',
+            designation: '',
+            year: 'N/A',
+            branch: '',
+            bio: ''
+        },
+        certificates: []
+    };
 }
 
 async function attachMediaToCertificates(certRows, conn = pool) {

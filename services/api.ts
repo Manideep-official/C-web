@@ -406,6 +406,12 @@ export const api = {
       { method: 'GET', headers: authHeaders(false) }
     );
     if (!res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.status === 404 && !contentType.includes('application/json')) {
+        const routeErr: any = new Error('Scoped search endpoint unavailable on server.');
+        routeErr.isRouteMissing = true;
+        throw routeErr;
+      }
       throw new Error(await parseErrorMessage(res, 'Student not found with this Roll Number'));
     }
     const data = await res.json();

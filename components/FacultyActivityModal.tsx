@@ -3,6 +3,7 @@ import { ActivityType, Attachment, Certificate, User } from '../types';
 import { FACULTY_ACTIVITY_CATEGORIES, FACULTY_DESIGNATIONS } from '../constants';
 import { api } from '../services/api';
 import { saveFileLocal } from '../services/persistence';
+import { showNotice } from '../services/notify';
 import { CustomSelect } from './CustomSelect';
 import { X, UploadCloud, FileText, Trash2, Loader2 } from 'lucide-react';
 
@@ -211,7 +212,7 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
     const maxBytes = 25 * 1024 * 1024;
     const validFiles = files.filter((f) => {
       if (f.size > maxBytes) {
-        alert(`${f.name} exceeds 25 MB limit.`);
+        showNotice(`${f.name} exceeds 25 MB limit.`, { tone: 'error' });
         return false;
       }
       return true;
@@ -247,12 +248,12 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
         extraFields.indexed_ESCI ||
         extraFields.indexed_SCI;
       if (!hasIndexing) {
-        alert('Please tick at least one Indexing option (UGC / Scopus / ESCI / SCI).');
+        showNotice('Please tick at least one Indexing option (UGC / Scopus / ESCI / SCI).', { tone: 'error' });
         return;
       }
     }
     if (attachments.length === 0) {
-      alert('Please upload supporting evidence (PDF, PNG, JPG, XLS, or DOC up to 20MB).');
+      showNotice('Please upload supporting evidence (PDF, PNG, JPG, XLS, or DOC up to 25MB).', { tone: 'error' });
       return;
     }
 
