@@ -104,6 +104,9 @@ async function applyIdempotentMigrations(conn) {
     if (!(await columnExists(conn, 'users', 'password_hash'))) {
         await conn.query(`ALTER TABLE users ADD COLUMN password_hash TEXT NULL AFTER firebase_uid`);
     }
+    if (!(await columnExists(conn, 'users', 'token_version'))) {
+        await conn.query(`ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 0 AFTER password_hash`);
+    }
     if (!(await columnExists(conn, 'users', 'faculty_id'))) {
         await conn.query(`ALTER TABLE users ADD COLUMN faculty_id VARCHAR(64) NULL AFTER roll_number`);
     }
@@ -192,6 +195,7 @@ function mapUserRow(row, { sanitize = false } = {}) {
         name: row.name,
         email: row.email,
         emailVerified: Boolean(row.email_verified),
+        tokenVersion: Number(row.token_version || 0),
         rollNumber: row.roll_number,
         facultyId: row.faculty_id || undefined,
         role: row.role,
@@ -408,6 +412,19 @@ async function updateAdminSecretHash(email, secretHash) {
     );
 }
 
+async function getUserTokenVersion(userId) {
+    const [rows] = await pool.execute('SELECT token_version FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (!rows[0]) return null;
+    return Number(rows[0].token_version || 0);
+}
+
+async function incrementUserTokenVersion(userId) {
+    await pool.execute(
+        'UPDATE users SET token_version = token_version + 1, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?',
+        [userId]
+    );
+}
+
 const ALLOWED_USER_FIELDS = ['name', 'email', 'mobile', 'department', 'designation', 'year', 'branch', 'bio'];
 
 async function updateUserProfile(userId, fields) {
@@ -437,9 +454,25 @@ async function updateUserProfile(userId, fields) {
 }
 
 async function getUsersForRequester(requester) {
-    const [rows] = await pool.execute('SELECT * FROM users ORDER BY role ASC, roll_number ASC');
-    const isAdmin = requester?.role === 'ADMIN';
-    return rows.map(r => mapUserRow(r, { sanitize: !isAdmin && r.id !== requester?.sub }));
+    if (requester?.role === 'ADMIN') {
+        const [rows] = await pool.execute('SELECT * FROM users ORDER BY role ASC, roll_number ASC');
+        return rows.map(r => mapUserRow(r, { sanitize: false }));
+    }
+    if (!requester?.sub) return [];
+    const self = await getUserById(requester.sub);
+    return self ? [self] : [];
+}
+
+async function searchStudentByRollPublic(rollNumber) {
+    const [rows] = await pool.execute(
+        'SELECT * FROM users WHERE UPPER(roll_number) = UPPER(?) AND role = ? LIMIT 1',
+        [String(rollNumber || '').trim(), 'STUDENT']
+    );
+    if (!rows[0]) return null;
+    const student = mapUserRow(rows[0], { sanitize: true });
+    student.bio = rows[0].bio || '';
+    const certs = await getCertificates({ studentId: student.id, ownerRole: 'STUDENT' });
+    return { user: student, certificates: certs };
 }
 
 async function attachMediaToCertificates(certRows, conn = pool) {
@@ -491,6 +524,14 @@ async function getCertificateById(certId, { includeDeleted = false, conn = pool 
     if (!rows[0]) return null;
     const mapped = await attachMediaToCertificates(rows, conn);
     return mapped[0];
+}
+
+function sanitizeHttpUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return '';
 }
 
 function sanitizeAttachmentUrl(url) {
@@ -548,7 +589,7 @@ async function createCertificateWithAttachments(cert, attachments = []) {
                 categorySlug,
                 cert.type,
                 cert.achievementLevel || '',
-                cert.referenceLink || '',
+                sanitizeHttpUrl(cert.referenceLink),
                 cert.academicYear || '',
                 cert.fromDate,
                 cert.toDate,
@@ -625,7 +666,7 @@ async function updateCertificateWithAttachments(certId, updates, attachments) {
                 categorySlug,
                 updates.type ?? null,
                 updates.achievementLevel ?? null,
-                updates.referenceLink ?? null,
+                updates.referenceLink !== undefined ? sanitizeHttpUrl(updates.referenceLink) : null,
                 updates.academicYear ?? null,
                 updates.fromDate ?? null,
                 updates.toDate ?? null,
@@ -649,6 +690,17 @@ async function updateCertificateWithAttachments(certId, updates, attachments) {
         const currentCatSlug = certRows[0]?.category_slug || 'general';
 
         if (Array.isArray(attachments)) {
+            const [prevAttRows] = await conn.execute(
+                'SELECT object_key FROM attachments WHERE certificate_id = ? AND object_key IS NOT NULL',
+                [certId]
+            );
+            const nextKeys = new Set(
+                attachments.map(a => normalizeAttachmentRecord(a).key).filter(Boolean)
+            );
+            const removedKeys = prevAttRows
+                .map(r => r.object_key)
+                .filter(k => k && !nextKeys.has(k));
+
             await conn.execute('DELETE FROM attachments WHERE certificate_id = ?', [certId]);
             for (let i = 0; i < attachments.length; i++) {
                 const att = attachments[i];
@@ -662,6 +714,10 @@ async function updateCertificateWithAttachments(certId, updates, attachments) {
                     [att.id, certId, currentOwnerRole, currentCatSlug, cleanUrl, key, fileName, mimeType, type, i]
                 );
             }
+            const updated = await getCertificateById(certId, { conn });
+            await conn.commit();
+            if (updated) updated._removedKeys = removedKeys;
+            return updated;
         } else if (categorySlug) {
             await conn.execute(
                 'UPDATE attachments SET category_slug = ? WHERE certificate_id = ?',
@@ -707,21 +763,41 @@ async function softDeleteCertificate(certId) {
     );
     if (!existingRows[0]) return null;
 
+    const [attRows] = await pool.execute(
+        'SELECT object_key FROM attachments WHERE certificate_id = ? AND object_key IS NOT NULL',
+        [certId]
+    );
+
     await pool.execute(
         'UPDATE certificates SET is_deleted = TRUE, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?',
         [certId]
     );
-    return existingRows[0];
+    return {
+        ...existingRows[0],
+        objectKeys: attRows.map(r => r.object_key).filter(Boolean)
+    };
 }
 
 async function findActiveAttachmentByKey(objectKey) {
     const [rows] = await pool.execute(
-        `SELECT a.id, a.object_key, a.file_name, a.mime_type
+        `SELECT a.id, a.object_key, a.file_name, a.mime_type, c.owner_role, c.student_id
          FROM attachments a
          INNER JOIN certificates c ON c.id = a.certificate_id
          WHERE a.object_key = ? AND c.is_deleted = FALSE
          LIMIT 1`,
         [objectKey]
+    );
+    return rows[0] || null;
+}
+
+async function findActiveAttachmentByLocalUrl(localUrl) {
+    const [rows] = await pool.execute(
+        `SELECT a.id, c.owner_role, c.student_id
+         FROM attachments a
+         INNER JOIN certificates c ON c.id = a.certificate_id
+         WHERE a.url = ? AND c.is_deleted = FALSE
+         LIMIT 1`,
+        [localUrl]
     );
     return rows[0] || null;
 }
@@ -894,8 +970,12 @@ module.exports = {
     createUser,
     setUserPasswordAndGoogle,
     updateAdminSecretHash,
+    getUserTokenVersion,
+    incrementUserTokenVersion,
     updateUserProfile,
     getUsersForRequester,
+    searchStudentByRollPublic,
+    sanitizeHttpUrl,
     getCertificates,
     getCertificateById,
     createCertificateWithAttachments,
@@ -903,6 +983,7 @@ module.exports = {
     verifyCertificate,
     softDeleteCertificate,
     findActiveAttachmentByKey,
+    findActiveAttachmentByLocalUrl,
     queryAttachmentsForBulkDownload,
     createOtpChallenge,
     getLatestOtpForEmail,

@@ -4,12 +4,15 @@ const jwt = require('jsonwebtoken');
 const JWT_SECRET = process.env.JWT_SECRET || '';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
+let tokenVersionChecker = null;
+
+function setTokenVersionChecker(fn) {
+    tokenVersionChecker = typeof fn === 'function' ? fn : null;
+}
+
 function getJwtSecret() {
     if (!JWT_SECRET || JWT_SECRET.length < 16) {
-        if (process.env.NODE_ENV === 'production') {
-            throw new Error('JWT_SECRET must be set (minimum 16 characters) in production.');
-        }
-        return 'dev-insecure-jwt-secret-change-in-production';
+        throw new Error('JWT_SECRET must be set (minimum 16 characters).');
     }
     return JWT_SECRET;
 }
@@ -36,7 +39,8 @@ function signToken(user) {
             role: user.role,
             rollNumber: user.rollNumber,
             facultyId: user.facultyId || undefined,
-            email: user.email
+            email: user.email,
+            tv: Number(user.tokenVersion || 0)
         },
         getJwtSecret(),
         { expiresIn: JWT_EXPIRES_IN }
@@ -71,13 +75,24 @@ function extractBearerToken(req) {
     return null;
 }
 
-function requireAuth(req, res, next) {
+async function isTokenVersionValid(decoded) {
+    if (!tokenVersionChecker || !decoded?.sub) return true;
+    const currentVersion = await tokenVersionChecker(decoded.sub);
+    if (currentVersion === null || currentVersion === undefined) return false;
+    return Number(decoded.tv || 0) === Number(currentVersion);
+}
+
+async function requireAuth(req, res, next) {
     const token = extractBearerToken(req);
     if (!token) {
         return res.status(401).json({ error: 'Authentication required.' });
     }
     try {
-        req.user = verifyToken(token);
+        const decoded = verifyToken(token);
+        if (!(await isTokenVersionValid(decoded))) {
+            return res.status(401).json({ error: 'Session invalidated. Please sign in again.' });
+        }
+        req.user = decoded;
         return next();
     } catch (err) {
         return res.status(401).json({ error: 'Invalid or expired session token.' });
@@ -98,13 +113,17 @@ function requireAdminOrFaculty(req, res, next) {
     return next();
 }
 
-function socketAuthMiddleware(socket, next) {
+async function socketAuthMiddleware(socket, next) {
     const token = socket.handshake?.auth?.token || null;
     if (!token) {
         return next(new Error('Authentication required'));
     }
     try {
-        socket.user = verifyToken(token);
+        const decoded = verifyToken(token);
+        if (!(await isTokenVersionValid(decoded))) {
+            return next(new Error('Session invalidated'));
+        }
+        socket.user = decoded;
         return next();
     } catch (err) {
         return next(new Error('Invalid or expired token'));
@@ -126,6 +145,7 @@ module.exports = {
     hashSecret,
     verifySecret,
     validateStrongPassword,
+    setTokenVersionChecker,
     signToken,
     signStepToken,
     verifyStepToken,

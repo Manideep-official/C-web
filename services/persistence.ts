@@ -187,13 +187,13 @@ export const clearState = async () => {
     try {
         const db = await openDB();
         await new Promise<void>((resolve) => {
-            const tx = db.transaction(STORE_STATE, 'readwrite');
-            const store = tx.objectStore(STORE_STATE);
-            store.delete(STORAGE_KEY);
+            const tx = db.transaction([STORE_STATE, STORE_FILES], 'readwrite');
+            tx.objectStore(STORE_STATE).clear();
+            tx.objectStore(STORE_FILES).clear();
             tx.oncomplete = () => resolve();
             tx.onerror = () => resolve();
         });
-        await Preferences.remove({ key: STORAGE_KEY }); // Fallback cleanup
+        await Preferences.remove({ key: STORAGE_KEY });
     } catch (e) {
         console.error("Failed to clear state", e);
     }

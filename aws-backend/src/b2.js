@@ -147,6 +147,16 @@ function buildObjectKey({ ownerRole, category, userFolder, userId, ext, original
     return `${roleFolder}/${categoryFolder}/${ownerFolder}/${unique}${safeExt}`;
 }
 
+function isKeyOwnedByUser(objectKey, ownerRole, userFolder) {
+    if (!objectKey || typeof objectKey !== 'string') return false;
+    if (objectKey.includes('..') || objectKey.startsWith('/')) return false;
+    const parts = objectKey.split('/').filter(Boolean);
+    if (parts.length < 4) return false;
+    const expectedRoleFolder = ownerRole === 'FACULTY' ? 'faculty' : 'student';
+    const expectedOwnerFolder = slugifySegment(userFolder, 'user');
+    return parts[0] === expectedRoleFolder && parts[2] === expectedOwnerFolder;
+}
+
 function buildStoredUrl(cfg, key) {
     return cfg.publicUrl ? `${cfg.publicUrl}/${key}` : `/b2/${key}`;
 }
@@ -264,6 +274,7 @@ module.exports = {
     isB2Configured,
     slugifySegment,
     buildObjectKey,
+    isKeyOwnedByUser,
     validateUploadMeta,
     createPresignedUpload,
     uploadBufferToB2,

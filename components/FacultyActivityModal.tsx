@@ -207,10 +207,11 @@ export const FacultyActivityModal: React.FC<FacultyActivityModalProps> = ({
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
     const files: File[] = Array.from(e.target.files);
-    const maxBytes = 20 * 1024 * 1024;
+    e.target.value = '';
+    const maxBytes = 25 * 1024 * 1024;
     const validFiles = files.filter((f) => {
       if (f.size > maxBytes) {
-        alert(`${f.name} exceeds 20 MB limit.`);
+        alert(`${f.name} exceeds 25 MB limit.`);
         return false;
       }
       return true;

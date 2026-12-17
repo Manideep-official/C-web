@@ -4,10 +4,10 @@ services:
     container_name: cweb-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_secret}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-cweb}
       MYSQL_USER: ${MYSQL_USER:-cweb}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-cweb_secret}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
       - ./mysql-data:/var/lib/mysql
     healthcheck:
@@ -35,10 +35,10 @@ services:
       - MYSQL_HOST=mysql
       - MYSQL_PORT=3306
       - MYSQL_USER=${MYSQL_USER:-cweb}
-      - MYSQL_PASSWORD=${MYSQL_PASSWORD:-cweb_secret}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-cweb}
     ports:
-      - "${PORT:-3000}:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     volumes:
       - ./data:/app/data
       - ./uploads:/app/uploads

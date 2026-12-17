@@ -15,18 +15,53 @@ const API_URL_STORAGE_KEY = 'CWEB_API_URL';
 
 let API_URL =
   typeof window !== 'undefined'
-    ? localStorage.getItem(API_URL_STORAGE_KEY) ||
-      localStorage.getItem('CERTIVAULT_API_URL') ||
-      DEFAULT_URL
+    ? localStorage.getItem(API_URL_STORAGE_KEY) || DEFAULT_URL
     : DEFAULT_URL;
 
-if (API_URL.includes('ngrok-free.dev') && typeof window !== 'undefined') {
+if (
+  typeof window !== 'undefined' &&
+  (API_URL.includes('ngrok-free.dev') ||
+    (Capacitor.isNativePlatform() &&
+      CONFIGURED_BACKEND_URL &&
+      (!API_URL || API_URL.includes('localhost') || API_URL.includes('127.0.0.1'))))
+) {
   localStorage.removeItem('CERTIVAULT_API_URL');
   localStorage.removeItem(API_URL_STORAGE_KEY);
   API_URL = DEFAULT_URL;
 }
 
+if (typeof window !== 'undefined' && Capacitor.isNativePlatform() && !API_URL) {
+  console.error('VITE_BACKEND_URL is not configured for native mobile build.');
+}
+
 export const getApiUrl = () => API_URL;
+
+export async function openAttachmentSafely(rawUrl: string): Promise<void> {
+  if (!rawUrl) return;
+  const isBackendMedia =
+    !rawUrl.includes('backblazeb2.com') &&
+    (rawUrl.startsWith('/b2/') ||
+      rawUrl.startsWith('/uploads/') ||
+      (API_URL && rawUrl.startsWith(`${API_URL}/b2/`)) ||
+      (API_URL && rawUrl.startsWith(`${API_URL}/uploads/`)));
+
+  if (!isBackendMedia) {
+    if (/^https?:\/\//i.test(rawUrl)) {
+      window.open(rawUrl, '_blank', 'noopener,noreferrer');
+    }
+    return;
+  }
+
+  const target = rawUrl.startsWith('/') ? `${API_URL}${rawUrl}` : rawUrl;
+  const res = await fetch(target, { headers: authHeaders(false) });
+  if (!res.ok) {
+    throw new Error(`Unable to open file (${res.status})`);
+  }
+  const blob = await res.blob();
+  const blobUrl = URL.createObjectURL(blob);
+  window.open(blobUrl, '_blank', 'noopener,noreferrer');
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+}
 
 export const setApiUrl = (url: string) => {
   const cleanUrl = url.replace(/\/$/, '');
@@ -361,6 +396,25 @@ export const api = {
     } catch (_) {
       return null;
     }
+  },
+
+  async searchStudentByRoll(
+    rollNumber: string
+  ): Promise<{ user: User; certificates: Certificate[] }> {
+    const res = await fetchWithTimeout(
+      `${API_URL}/students/search/${encodeURIComponent(rollNumber.trim().toUpperCase())}`,
+      { method: 'GET', headers: authHeaders(false) }
+    );
+    if (!res.ok) {
+      throw new Error(await parseErrorMessage(res, 'Student not found with this Roll Number'));
+    }
+    const data = await res.json();
+    return {
+      user: data.user,
+      certificates: Array.isArray(data.certificates)
+        ? data.certificates.map(normalizeCertificateUrls)
+        : [],
+    };
   },
 
   async updateMyProfile(profile: Partial<User>): Promise<User> {

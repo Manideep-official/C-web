@@ -12,12 +12,16 @@ const DEFAULT_URL = isLocalBrowser ? '' : CONFIGURED_BACKEND_URL;
 
 let WS_URL =
   typeof window !== 'undefined'
-    ? localStorage.getItem('CWEB_API_URL') ||
-      localStorage.getItem('CERTIVAULT_API_URL') ||
-      DEFAULT_URL
+    ? localStorage.getItem('CWEB_API_URL') || DEFAULT_URL
     : DEFAULT_URL;
 
-if (WS_URL.includes('ngrok-free.dev')) {
+if (
+  typeof window !== 'undefined' &&
+  (WS_URL.includes('ngrok-free.dev') ||
+    (Capacitor.isNativePlatform() &&
+      CONFIGURED_BACKEND_URL &&
+      (!WS_URL || WS_URL.includes('localhost') || WS_URL.includes('127.0.0.1'))))
+) {
   WS_URL = DEFAULT_URL;
 }
 

@@ -9,6 +9,7 @@ import { CustomSelect } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
 import { PortalSidebarDrawer } from './PortalSidebarDrawer';
 import { ConfirmDialog } from './ConfirmDialog';
+import { openAttachmentSafely } from '../services/api';
 import { isRemoteUrl } from '../services/persistence';
 import {
   Plus,
@@ -62,6 +63,16 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
     mobile: user.mobile || '',
     bio: user.bio || '',
   });
+
+  useEffect(() => {
+    setProfileForm({
+      name: user.name,
+      department: user.department || '',
+      designation: user.designation || 'Assistant Professor',
+      mobile: user.mobile || '',
+      bio: user.bio || '',
+    });
+  }, [user.name, user.department, user.designation, user.mobile, user.bio]);
 
   useEffect(() => {
     const syncNet = () => setIsOnline(navigator.onLine);
@@ -297,15 +308,14 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
                     <div className="mt-auto pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         {cert.attachments[0]?.url && isRemoteUrl(cert.attachments[0].url) && (
-                          <a
-                            href={cert.attachments[0].url}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => openAttachmentSafely(cert.attachments[0].url).catch((e) => alert(e?.message || 'Unable to open attachment.'))}
                             className="p-2 rounded-lg bg-zinc-100 hover:bg-[#FFF4EC] text-zinc-600 hover:text-[#EC691F]"
                             title="Open Attachment"
                           >
                             <ExternalLink size={15} />
-                          </a>
+                          </button>
                         )}
                       </div>
 

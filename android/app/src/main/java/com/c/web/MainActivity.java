@@ -1,4 +1,4 @@
-package com.students.era;
+package com.c.web;
 
 import com.getcapacitor.BridgeActivity;
 

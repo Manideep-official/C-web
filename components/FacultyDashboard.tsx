@@ -4,7 +4,7 @@ import { User, Certificate, AppNotification, Attachment, UserRole } from '../typ
 import { Search, ChevronRight, X, LogOut, Award, Calendar, MapPin, Bell, Check, Edit2, Download, Video, ChevronLeft, CheckCircle2, Loader2, Link as LinkIcon, RefreshCw, Maximize2, Globe, UploadCloud, FileSpreadsheet, Trophy, Zap, Star, FolderDown, Users, FileText, Filter, Info, Layers } from 'lucide-react';
 import { ACTIVITY_CATEGORIES, FACULTY_ACTIVITY_CATEGORIES, FACULTY_SECTORS } from '../constants';
 import { format, getYear } from 'date-fns';
-import { api, getApiUrl } from '../services/api';
+import { api, openAttachmentSafely } from '../services/api';
 import { CachedMedia } from './CachedMedia';
 import { CustomSelect, SelectOption } from './CustomSelect';
 import { AboutOctoideModal } from './AboutOctoide';
@@ -364,7 +364,7 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
       .map(([type, count], index) => `${index + 1}. ${type} (${count})`);
       
     return { totalAchievements, totalWins, topActivities };
-  }, [filteredStudents, activeCertificates]);
+  }, [filteredStudents, activeCertificates, filterYear]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -489,7 +489,10 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
              const title = getVal(['Title', 'Project Title', 'Activity', 'Event Name']);
              if (title) {
                  const newCert: Certificate = {
-                     id: Math.random().toString(36).substring(2, 10),
+                     id:
+                       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                         ? crypto.randomUUID()
+                         : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
                      studentId: userObj.id,
                      title: title,
                      type: getVal(['Type', 'Activity Type']) || 'Project',
@@ -568,7 +571,6 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
           'Verified': '',
           'Upload Date': '',
           'No. of Attachments': 0,
-          'View All Media (Link)': '',
         });
         return;
       }
@@ -577,7 +579,6 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
         serialNo++;
         const fromDate = new Date(cert.fromDate);
         const monthYear = format(fromDate, 'MMMM yyyy');
-        const verifyLink = `${getApiUrl()}/verify/${cert.id}`;
 
         rows.push({
           'S.No': serialNo,
@@ -601,7 +602,6 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
           'Verified': cert.verified ? 'Yes' : 'No',
           'Upload Date': cert.uploadDate ? format(new Date(cert.uploadDate), 'dd-MM-yyyy HH:mm') : '',
           'No. of Attachments': (cert.attachments || []).length,
-          'View All Media (Link)': verifyLink,
         });
       });
     });
@@ -1215,10 +1215,10 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                             expandedCert.attachments.every(a => a.type === 'document') ? (
                               <div className="mb-5 space-y-2">
                                 {expandedCert.attachments.map((att, idx) => (
-                                  <a key={att.id} href={att.url} target="_blank" rel="noreferrer" className="flex items-center justify-between p-3.5 bg-[#FFF4EC] rounded-xl border border-[#FAD4BD] text-[#B8490D] font-bold text-sm hover:bg-[#FFE8D6]">
+                                  <button key={att.id} type="button" onClick={() => openAttachmentSafely(att.url).catch((e) => alert(e?.message || 'Unable to open document.'))} className="w-full text-left flex items-center justify-between p-3.5 bg-[#FFF4EC] rounded-xl border border-[#FAD4BD] text-[#B8490D] font-bold text-sm hover:bg-[#FFE8D6]">
                                     <span className="flex items-center gap-2 min-w-0 truncate"><FileText size={18} className="flex-shrink-0" /> {att.fileName || `Document ${idx + 1}`}</span>
                                     <span className="flex-shrink-0 ml-2">Open</span>
-                                  </a>
+                                  </button>
                                 ))}
                               </div>
                             ) : (
@@ -1278,11 +1278,11 @@ const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user, users, onUpda
                         </div>
 
                         <div className="flex flex-col gap-3">
-                            {expandedCert.referenceLink && (
+                            {expandedCert.referenceLink && /^https?:\/\//i.test(expandedCert.referenceLink.trim()) && (
                                 <a 
                                     href={expandedCert.referenceLink} 
                                     target="_blank" 
-                                    rel="noreferrer"
+                                    rel="noopener noreferrer"
                                     className="flex items-center justify-center gap-2 p-3 rounded-xl border border-[#FAD4BD] bg-[#FFF4EC] text-[#B8490D] font-bold transition-colors text-sm"
                                 >
                                     <Globe size={16} /> Open Reference Link

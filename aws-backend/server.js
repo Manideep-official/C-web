@@ -1,5 +1,5 @@
 // ============================================================
-//  C-web Backend Server — MySQL 8 + Backblaze B2 + Brevo OTP
+//  C-web Backend Server — MySQL 8 + Backblaze B2 + Firebase + Gmail API
 // ============================================================
 require('dotenv').config();
 
@@ -24,6 +24,7 @@ const {
     signStepToken,
     verifyStepToken,
     validateStrongPassword,
+    setTokenVersionChecker,
     requireAuth,
     requireAdmin,
     socketAuthMiddleware
@@ -33,40 +34,36 @@ const firebaseAuth = require('./src/firebaseAuth');
 const gmail = require('./src/gmail');
 const { runSeed } = require('./src/seed');
 
+setTokenVersionChecker(db.getUserTokenVersion);
+
 // ============================================================
 //  CONFIGURATION
 // ============================================================
 const PORT = Number(process.env.PORT) || 3000;
 const UPLOAD_DIR = process.env.UPLOAD_DIR || './uploads';
-const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
+const CORS_ORIGIN = process.env.CORS_ORIGIN || '';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
 const OTP_COOLDOWN_SECONDS = Number(process.env.OTP_COOLDOWN_SECONDS) || 60;
 const OTP_TTL_SECONDS = Number(process.env.OTP_TTL_SECONDS) || 300;
-
-function getPublicBase(req) {
-    if (PUBLIC_URL) return PUBLIC_URL;
-    if (req && req.get && req.get('host')) {
-        return `${req.protocol}://${req.get('host')}`;
-    }
-    return '';
-}
-
-function escapeHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-function normalizeName(str) {
-    return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
-}
+const MAX_BULK_FILES = Number(process.env.MAX_BULK_FILES) || 500;
 
 function parseCorsOrigin() {
     if (CORS_ORIGIN === '*') return '*';
-    return CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean);
+    const configured = CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean);
+    const defaults = [
+        PUBLIC_URL,
+        'capacitor://localhost',
+        'ionic://localhost',
+        'http://localhost',
+        'https://localhost',
+        'http://localhost:5173',
+        'http://127.0.0.1:5173'
+    ].filter(Boolean);
+    const allowed = new Set([...defaults, ...configured]);
+    return (origin, callback) => {
+        if (!origin || allowed.has(origin)) return callback(null, true);
+        return callback(new Error('Not allowed by CORS'));
+    };
 }
 
 process.on('uncaughtException', (err) => {
@@ -122,16 +119,55 @@ const authLimiter = rateLimit({
     handler: (req, res) => res.status(429).json({ error: 'Too many authentication attempts. Please try again in 15 minutes.' })
 });
 
-// Local fallback static uploads (used only when Backblaze B2 is not configured)
+function normalizeName(str) {
+    return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function validateUserAttachmentsOwnership(attachments, ownerRole, userFolder, isAdmin) {
+    if (isAdmin || !Array.isArray(attachments)) return;
+    for (const att of attachments) {
+        let key = att?.key ? String(att.key) : '';
+        if (!key && typeof att?.url === 'string' && att.url.includes('/b2/')) {
+            key = att.url.slice(att.url.indexOf('/b2/') + 4).split('?')[0];
+        }
+        if (key && !b2.isKeyOwnedByUser(key, ownerRole, userFolder)) {
+            const err = new Error('Attachment key does not belong to the authenticated user.');
+            err.statusCode = 403;
+            throw err;
+        }
+    }
+}
+
+// Local fallback uploads (used only when Backblaze B2 is not configured, protected by JWT)
 if (!fs.existsSync(path.resolve(UPLOAD_DIR))) {
     fs.mkdirSync(path.resolve(UPLOAD_DIR), { recursive: true });
 }
-app.use('/uploads', express.static(path.resolve(UPLOAD_DIR), {
-    setHeaders: (res) => {
-        res.set('Access-Control-Allow-Origin', '*');
-        res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+app.get('/uploads/:filename', requireAuth, async (req, res) => {
+    try {
+        const safeFile = path.basename(String(req.params.filename || ''));
+        if (!safeFile || safeFile.includes('..')) {
+            return res.status(400).json({ error: 'Invalid file name.' });
+        }
+        const active = await db.findActiveAttachmentByLocalUrl(`/uploads/${safeFile}`);
+        if (!active) {
+            return res.status(404).json({ error: 'Media not found.' });
+        }
+        const isAdmin = req.user.role === 'ADMIN';
+        const isOwner = active.student_id === req.user.sub;
+        const isPeerStudent = active.owner_role === 'STUDENT' && req.user.role === 'STUDENT';
+        if (!isAdmin && !isOwner && !isPeerStudent) {
+            return res.status(403).json({ error: 'Access denied.' });
+        }
+        const fullPath = path.join(path.resolve(UPLOAD_DIR), safeFile);
+        if (!fs.existsSync(fullPath)) {
+            return res.status(404).json({ error: 'File not found.' });
+        }
+        res.set('Cache-Control', 'private, max-age=300');
+        return res.sendFile(fullPath);
+    } catch (err) {
+        return res.status(500).json({ error: 'Failed to read media file.' });
     }
-}));
+});
 
 // ============================================================
 //  WEBSOCKET (Authenticated & Scoped)
@@ -156,9 +192,10 @@ io.on('connection', async (socket) => {
     console.log(`  🔌 WS connected (${connectedClients} online) — ${identityLabel} [${user.role}]`);
 
     try {
+        const isAdmin = user.role === 'ADMIN';
         const [users, rawCertificates] = await Promise.all([
             db.getUsersForRequester(user),
-            db.getCertificates()
+            isAdmin ? db.getCertificates() : db.getCertificates({ studentId: user.sub })
         ]);
         const certificates = await b2.signCertificateList(rawCertificates);
         socket.emit('sync_state', { users, certificates });
@@ -176,50 +213,42 @@ io.on('connection', async (socket) => {
 });
 
 function broadcastUserDelta(fullUser) {
-    const sanitized = {
-        id: fullUser.id,
-        name: fullUser.name,
-        email: '',
-        emailVerified: Boolean(fullUser.emailVerified),
-        rollNumber: fullUser.rollNumber,
-        facultyId: fullUser.facultyId || undefined,
-        role: fullUser.role,
-        department: fullUser.department || '',
-        designation: fullUser.designation || '',
-        year: fullUser.year || 'N/A',
-        branch: fullUser.branch || ''
-    };
     io.to('role:ADMIN').emit('db_delta', { users: [fullUser], certificates: [] });
     io.to(`user:${fullUser.id}`).emit('db_delta', { users: [fullUser], certificates: [] });
-    io.to('role:STUDENT').except(`user:${fullUser.id}`).emit('db_delta', { users: [sanitized], certificates: [] });
-    io.to('role:FACULTY').except(`user:${fullUser.id}`).emit('db_delta', { users: [sanitized], certificates: [] });
 }
 
 async function broadcastCertDelta(cert) {
     try {
         const signed = await b2.signCertificateAttachments(cert);
-        io.emit('db_delta', { users: [], certificates: [signed] });
+        io.to('role:ADMIN').to(`user:${cert.studentId}`).emit('db_delta', { users: [], certificates: [signed] });
     } catch (_) {
-        io.emit('db_delta', { users: [], certificates: [cert] });
+        io.to('role:ADMIN').to(`user:${cert.studentId}`).emit('db_delta', { users: [], certificates: [cert] });
     }
 }
 
-function broadcastCertDeleted(certId) {
-    io.emit('cert_deleted', { id: certId });
+function broadcastCertDeleted(certId, ownerId) {
+    const target = ownerId ? io.to('role:ADMIN').to(`user:${ownerId}`) : io.to('role:ADMIN');
+    target.emit('cert_deleted', { id: certId });
 }
 
 // ============================================================
-//  PRIVATE BACKBLAZE B2 MEDIA REDIRECT ROUTE
+//  PRIVATE BACKBLAZE B2 MEDIA REDIRECT ROUTE (JWT Protected)
 // ============================================================
-app.get('/b2/*', async (req, res) => {
+app.get('/b2/*', requireAuth, async (req, res) => {
     try {
         const key = req.params[0];
-        if (!key || !b2.isB2Configured()) {
+        if (!key || key.includes('..') || !b2.isB2Configured()) {
             return res.status(404).json({ error: 'Media not found.' });
         }
         const active = await db.findActiveAttachmentByKey(key);
         if (!active) {
             return res.status(404).json({ error: 'Media not found or deleted.' });
+        }
+        const isAdmin = req.user.role === 'ADMIN';
+        const isOwner = active.student_id === req.user.sub;
+        const isPeerStudent = active.owner_role === 'STUDENT' && req.user.role === 'STUDENT';
+        if (!isAdmin && !isOwner && !isPeerStudent) {
+            return res.status(403).json({ error: 'Access denied.' });
         }
         const signedUrl = await b2.createPresignedGetUrl(key, 3600);
         if (!signedUrl) {
@@ -233,211 +262,19 @@ app.get('/b2/*', async (req, res) => {
 });
 
 // ============================================================
-//  PUBLIC ROUTES (/health, /, /verify/:id)
+//  MINIMAL HEALTH & ROOT ROUTES (No stack/PII leakage)
 // ============================================================
 app.get('/health', async (req, res) => {
     try {
         await db.pool.execute('SELECT 1');
-        const cfg = b2.getB2Config();
-        return res.status(200).json({
-            status: 'ok',
-            db: 'mysql',
-            storage: b2.isB2Configured()
-                ? (cfg.publicUrl ? 'backblaze-b2-public' : 'backblaze-b2-private')
-                : 'local-disk',
-            firebaseAuth: firebaseAuth.isFirebaseAuthConfigured() ? 'configured' : 'unconfigured',
-            gmailResetOtp: gmail.isGmailApiConfigured() ? 'gmail-api' : 'unconfigured',
-            uptime: Math.floor(process.uptime()),
-            clients: connectedClients,
-            timestamp: new Date().toISOString()
-        });
+        return res.status(200).json({ status: 'ok' });
     } catch (err) {
-        return res.status(503).json({
-            status: 'error',
-            error: 'Database unreachable'
-        });
+        return res.status(503).json({ status: 'error' });
     }
 });
 
 app.get('/', (req, res) => {
-    const publicBase = getPublicBase(req) || `http://localhost:${PORT}`;
-    const cfg = b2.getB2Config();
-    const storageMode = b2.isB2Configured()
-        ? (cfg.publicUrl ? 'Backblaze B2 (Public)' : 'Backblaze B2 (Private)')
-        : 'Local Disk Fallback';
-    res.send(`
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>C-web Backend | Active</title>
-            <script src="https://cdn.tailwindcss.com"></script>
-        </head>
-        <body class="bg-indigo-50 flex items-center justify-center min-h-screen p-4">
-            <div class="bg-white rounded-3xl shadow-2xl p-10 max-w-lg w-full text-center border border-indigo-100">
-                <div class="w-20 h-20 bg-indigo-600 rounded-2xl flex items-center justify-center text-white text-4xl font-extrabold mx-auto mb-6 shadow-lg rotate-3">C</div>
-                <h1 class="text-3xl font-black text-slate-800 mb-2">C-<span class="text-indigo-600">web</span></h1>
-                <p class="text-indigo-600 font-bold mb-8 tracking-widest uppercase text-xs">API Status: Online (AWS)</p>
-                <div class="space-y-4 mb-8">
-                    <div class="p-4 bg-slate-50 rounded-2xl border border-slate-100 text-left">
-                        <p class="text-xs font-bold text-slate-400 uppercase tracking-tighter mb-1">Public Endpoint</p>
-                        <p class="font-mono text-sm text-slate-600 truncate">${escapeHtml(publicBase)}</p>
-                    </div>
-                    <div class="p-4 bg-emerald-50 rounded-2xl border border-emerald-100 text-left">
-                        <p class="text-xs font-bold text-emerald-400 uppercase tracking-tighter mb-1">WebSocket Status</p>
-                        <p class="font-mono text-sm text-emerald-700">${connectedClients} authenticated clients connected</p>
-                    </div>
-                    <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100 text-left">
-                        <p class="text-xs font-bold text-blue-400 uppercase tracking-tighter mb-1">Infrastructure</p>
-                        <p class="font-mono text-sm text-blue-700">MySQL 8 • ${escapeHtml(storageMode)} • Firebase + Gmail API • JWT</p>
-                    </div>
-                </div>
-                <div class="pt-6 border-t border-slate-100 flex justify-center gap-4">
-                    <span class="flex items-center gap-2 text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1.5 rounded-full">
-                        <span class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
-                        WEBSOCKET ACTIVE
-                    </span>
-                    <span class="flex items-center gap-2 text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-full">
-                        AWS READY
-                    </span>
-                </div>
-            </div>
-        </body>
-        </html>
-    `);
-});
-
-app.get('/verify/:id', async (req, res) => {
-    try {
-        const rawCert = await db.getCertificateById(req.params.id);
-        const cert = await b2.signCertificateAttachments(rawCert);
-        if (!cert) {
-            return res.status(404).send(`
-                <!DOCTYPE html>
-                <html lang="en">
-                <head>
-                    <meta charset="UTF-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Record Not Found | C-web</title>
-                    <script src="https://cdn.tailwindcss.com"></script>
-                </head>
-                <body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
-                    <div class="bg-white p-10 rounded-3xl shadow-2xl border border-slate-200 text-center max-w-md w-full">
-                        <h1 class="text-2xl font-bold text-slate-800 mb-3">Record Not Found</h1>
-                        <p class="text-slate-500">The record ID does not exist or has been removed.</p>
-                    </div>
-                </body>
-                </html>
-            `);
-        }
-
-        const owner = (await db.getUserById(cert.studentId)) || {
-            name: 'Unknown User',
-            rollNumber: 'N/A',
-            department: '',
-            year: ''
-        };
-
-        const fromDate = new Date(cert.fromDate);
-        const toDate = new Date(cert.toDate);
-        const fromStr = fromDate.toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' });
-        const toStr = toDate.toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' });
-        const dateDisplay = cert.fromDate === cert.toDate ? fromStr : `${fromStr} — ${toStr}`;
-
-        const publicBase = getPublicBase(req);
-        const resolveUrl = (url) => {
-            if (!url) return '';
-            if (url.startsWith('http://') || url.startsWith('https://')) return url;
-            if (url.startsWith('/uploads/') || url.startsWith('/b2/')) return `${publicBase}${url}`;
-            return '';
-        };
-
-        const validAttachments = (cert.attachments || []).filter(a => resolveUrl(a.url));
-        const mediaHtml = validAttachments.length > 0
-            ? `<div class="mt-8 pt-6 border-t border-slate-100">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4">Attached Evidence (${validAttachments.length})</h3>
-                <div class="space-y-4">
-                    ${validAttachments.map((att, idx) => {
-                        const src = escapeHtml(resolveUrl(att.url));
-                        if (att.type === 'video') {
-                            return `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-black shadow-sm">
-                                <video controls class="w-full max-h-[500px]" preload="metadata"><source src="${src}" /></video>
-                            </div>`;
-                        }
-                        if (att.type === 'document') {
-                            return `<div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 flex items-center justify-between">
-                                <span class="text-sm font-semibold text-slate-700">${escapeHtml(att.fileName || `Document ${idx + 1}`)}</span>
-                                <a href="${src}" target="_blank" rel="noreferrer" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Open Document</a>
-                            </div>`;
-                        }
-                        return `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 shadow-sm">
-                            <img src="${src}" alt="Evidence ${idx + 1}" class="w-full h-auto object-contain max-h-[600px] mx-auto" />
-                        </div>`;
-                    }).join('')}
-                </div>
-               </div>`
-            : '';
-
-        const verifiedBadge = cert.verified
-            ? `<div class="inline-flex items-center gap-2 bg-emerald-50 text-emerald-700 border border-emerald-200 px-4 py-1.5 rounded-full text-sm font-bold">Verified Record</div>`
-            : `<div class="inline-flex items-center gap-2 bg-amber-50 text-amber-700 border border-amber-200 px-4 py-1.5 rounded-full text-sm font-bold">Pending Verification</div>`;
-
-        return res.send(`
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="UTF-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>${escapeHtml(cert.title)} — ${escapeHtml(owner.name)} | C-web</title>
-                <script src="https://cdn.tailwindcss.com"></script>
-            </head>
-            <body class="bg-gradient-to-br from-slate-50 via-white to-indigo-50/30 min-h-screen">
-                <div class="max-w-3xl mx-auto px-4 py-8 md:py-12">
-                    <div class="flex items-center justify-between mb-8">
-                        <div class="flex items-center gap-2.5">
-                            <div class="w-9 h-9 bg-gradient-to-br from-indigo-600 to-purple-600 rounded-xl flex items-center justify-center text-white font-black text-sm shadow-lg rotate-3">C</div>
-                            <span class="font-black text-xl tracking-tight text-slate-900">C-<span class="text-indigo-600">web</span></span>
-                        </div>
-                        ${verifiedBadge}
-                    </div>
-                    <div class="bg-white rounded-3xl shadow-xl overflow-hidden border border-slate-200/80 p-6 md:p-10">
-                        <div class="flex flex-wrap items-center gap-2 mb-3">
-                            <span class="text-xs font-bold uppercase tracking-wider bg-slate-900 text-white px-3 py-1 rounded-full">${escapeHtml(cert.ownerRole || 'STUDENT')}</span>
-                            <span class="text-xs font-bold uppercase tracking-wider bg-indigo-50 text-indigo-600 px-3 py-1 rounded-full">${escapeHtml(cert.category)}</span>
-                            <span class="text-xs font-bold uppercase tracking-wider bg-slate-100 text-slate-600 px-3 py-1 rounded-full">${escapeHtml(cert.type)}</span>
-                            ${cert.achievementLevel ? `<span class="text-xs font-bold uppercase tracking-wider bg-amber-50 text-amber-700 px-3 py-1 rounded-full">${escapeHtml(cert.achievementLevel)}</span>` : ''}
-                        </div>
-                        <h1 class="text-2xl md:text-3xl font-extrabold text-slate-900 mb-6">${escapeHtml(cert.title)}</h1>
-                        <div class="bg-slate-50 rounded-2xl p-5 border border-slate-100 mb-6">
-                            <p class="font-bold text-slate-900 text-lg">${escapeHtml(owner.name)}</p>
-                            <p class="text-sm text-slate-500 font-mono">${escapeHtml(owner.facultyId || owner.rollNumber)}${owner.department ? ` • ${escapeHtml(owner.department)}` : ''}</p>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 text-sm">
-                            <div class="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                <span class="text-xs font-bold uppercase text-slate-400">Organizer / Venue</span>
-                                <p class="font-semibold text-slate-800 mt-1">${escapeHtml(cert.organizer || '—')}</p>
-                            </div>
-                            <div class="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                                <span class="text-xs font-bold uppercase text-slate-400">Date</span>
-                                <p class="font-semibold text-slate-800 mt-1">${escapeHtml(dateDisplay)}</p>
-                            </div>
-                        </div>
-                        ${cert.description ? `<p class="text-slate-600 text-sm leading-relaxed mb-4">${escapeHtml(cert.description)}</p>` : ''}
-                        ${mediaHtml}
-                        <div class="mt-8 pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between text-xs text-slate-400">
-                            <span>Verified on C-web</span>
-                            <span class="font-mono">ID: ${escapeHtml(cert.id)}</span>
-                        </div>
-                    </div>
-                </div>
-            </body>
-            </html>
-        `);
-    } catch (err) {
-        console.error('  ❌ Verify page error:', err.message);
-        return res.status(500).send('Internal server error');
-    }
+    return res.status(200).json({ service: 'C-web API', status: 'online' });
 });
 
 // ============================================================
@@ -751,7 +588,9 @@ app.post('/auth/password-reset/request', authLimiter, async (req, res) => {
         if (role === 'ADMIN') {
             const adminAccount = await db.findValidAdmin(cleanId.toLowerCase());
             if (!adminAccount) {
-                return res.status(404).json({ error: 'Admin account not found.' });
+                return res.status(400).json({
+                    error: 'Unable to send password reset code. Check your ID/Email and ensure Google Sign-In is linked.'
+                });
             }
             accountType = 'ADMIN';
             accountKey = adminAccount.email.toLowerCase();
@@ -768,14 +607,9 @@ app.post('/auth/password-reset/request', authLimiter, async (req, res) => {
                 rawUser = await db.getUserByVerifiedEmail(cleanId.toLowerCase());
             }
 
-            if (!rawUser) {
-                return res.status(404).json({
-                    error: 'No registered account found. Complete first-time Sign Up first.'
-                });
-            }
-            if (!rawUser.email_verified || !gmail.isValidEmail(rawUser.email)) {
+            if (!rawUser || !rawUser.email_verified || !gmail.isValidEmail(rawUser.email)) {
                 return res.status(400).json({
-                    error: 'No verified Gmail linked to this account. Sign in with Google first or contact Admin.'
+                    error: 'Unable to send password reset code. Check your ID/Email and ensure Google Sign-In is linked.'
                 });
             }
 
@@ -871,16 +705,19 @@ app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
             const adminUser = await db.getUserByVerifiedEmail(challenge.account_key);
             if (adminUser) {
                 await db.setUserPasswordAndGoogle(adminUser.id, { passwordHash: newHash });
+                await db.incrementUserTokenVersion(adminUser.id);
             }
         } else if (challenge.account_type === 'FACULTY') {
             const facUser = await db.getUserRawByFacultyId(challenge.account_key);
             if (facUser) {
                 await db.setUserPasswordAndGoogle(facUser.id, { passwordHash: newHash });
+                await db.incrementUserTokenVersion(facUser.id);
             }
         } else {
             const stuUser = await db.getUserRawByRoll(challenge.account_key);
             if (stuUser) {
                 await db.setUserPasswordAndGoogle(stuUser.id, { passwordHash: newHash });
+                await db.incrementUserTokenVersion(stuUser.id);
             }
         }
 
@@ -952,9 +789,10 @@ app.get('/auth/me', requireAuth, async (req, res) => {
 // ============================================================
 app.get('/bootstrap', requireAuth, async (req, res) => {
     try {
+        const isAdmin = req.user.role === 'ADMIN';
         const [users, rawCertificates] = await Promise.all([
             db.getUsersForRequester(req.user),
-            db.getCertificates()
+            isAdmin ? db.getCertificates() : db.getCertificates({ studentId: req.user.sub })
         ]);
         const certificates = await b2.signCertificateList(rawCertificates);
         return res.json({ users, certificates });
@@ -970,6 +808,24 @@ app.get('/users', requireAuth, async (req, res) => {
         return res.json({ users });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to load users.' });
+    }
+});
+
+// Scoped Peer Student Roll-Number Lookup (never exposes faculty or private fields)
+app.get('/students/search/:rollNumber', requireAuth, async (req, res) => {
+    try {
+        const roll = String(req.params.rollNumber || '').trim();
+        if (!roll) {
+            return res.status(400).json({ error: 'Roll number is required.' });
+        }
+        const result = await db.searchStudentByRollPublic(roll);
+        if (!result) {
+            return res.status(404).json({ error: 'Student not found with this Roll Number.' });
+        }
+        const signedCerts = await b2.signCertificateList(result.certificates);
+        return res.json({ user: result.user, certificates: signedCerts });
+    } catch (err) {
+        return res.status(500).json({ error: 'Failed to search student.' });
     }
 });
 
@@ -1007,10 +863,11 @@ app.patch('/users/:id', requireAuth, requireAdmin, async (req, res) => {
 // ============================================================
 app.get('/certificates', requireAuth, async (req, res) => {
     try {
+        const isAdmin = req.user.role === 'ADMIN';
         const { studentId, ownerRole, category } = req.query;
         const rawCertificates = await db.getCertificates({
-            studentId: studentId ? String(studentId) : undefined,
-            ownerRole: ownerRole ? String(ownerRole).toUpperCase() : undefined,
+            studentId: isAdmin ? (studentId ? String(studentId) : undefined) : req.user.sub,
+            ownerRole: isAdmin && ownerRole ? String(ownerRole).toUpperCase() : undefined,
             categorySlug: category ? String(category) : undefined
         });
         const certificates = await b2.signCertificateList(rawCertificates);
@@ -1039,28 +896,32 @@ app.post('/certificates', requireAuth, async (req, res) => {
         }
 
         const ownerRole = targetUser.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
+        const userFolder = targetUser.facultyId || targetUser.rollNumber || targetUser.id;
+        validateUserAttachmentsOwnership(body.attachments, ownerRole, userFolder, isAdmin);
+
         const categorySlug = db.slugifyCategory(body.categorySlug || body.type || body.category);
 
-        const certId = body.id && typeof body.id === 'string'
-            ? body.id
-            : crypto.randomBytes(6).toString('hex');
+        const validClientId =
+            typeof body.id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.id)
+                ? body.id
+                : crypto.randomUUID();
 
         const createdRaw = await db.createCertificateWithAttachments(
             {
-                id: certId,
+                id: validClientId,
                 studentId: targetUserId,
                 ownerRole,
-                title: String(body.title).trim(),
-                organizer: body.organizer || '',
-                category: body.category,
+                title: String(body.title).trim().slice(0, 500),
+                organizer: String(body.organizer || '').slice(0, 255),
+                category: String(body.category).slice(0, 255),
                 categorySlug,
-                type: body.type,
-                achievementLevel: body.achievementLevel || '',
-                referenceLink: body.referenceLink || '',
-                academicYear: body.academicYear || '',
+                type: String(body.type).slice(0, 255),
+                achievementLevel: String(body.achievementLevel || '').slice(0, 255),
+                referenceLink: db.sanitizeHttpUrl(body.referenceLink),
+                academicYear: String(body.academicYear || '').slice(0, 32),
                 fromDate: body.fromDate,
                 toDate: body.toDate,
-                description: body.description || '',
+                description: String(body.description || ''),
                 extraFields: body.extraFields || null,
                 uploadDate: body.uploadDate || new Date().toISOString(),
                 verified: isAdmin ? Boolean(body.verified) : false
@@ -1076,7 +937,7 @@ app.post('/certificates', requireAuth, async (req, res) => {
             return res.status(409).json({ error: 'A record with this ID already exists.' });
         }
         console.error('  ❌ Create certificate error:', err.message);
-        return res.status(500).json({ error: 'Failed to create record.' });
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to create record.' });
     }
 });
 
@@ -1091,14 +952,21 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
         }
 
         const body = req.body || {};
+        if (Array.isArray(body.attachments)) {
+            const owner = await db.getUserById(existing.studentId);
+            const ownerRole = existing.ownerRole === 'FACULTY' ? 'FACULTY' : 'STUDENT';
+            const userFolder = owner?.facultyId || owner?.rollNumber || existing.studentId;
+            validateUserAttachmentsOwnership(body.attachments, ownerRole, userFolder, isAdmin);
+        }
+
         const updates = {
-            title: body.title,
+            title: body.title !== undefined ? String(body.title).trim().slice(0, 500) : undefined,
             organizer: body.organizer,
             category: body.category,
             categorySlug: body.categorySlug || (body.type || body.category ? db.slugifyCategory(body.type || body.category) : undefined),
             type: body.type,
             achievementLevel: body.achievementLevel,
-            referenceLink: body.referenceLink,
+            referenceLink: body.referenceLink !== undefined ? db.sanitizeHttpUrl(body.referenceLink) : undefined,
             academicYear: body.academicYear,
             fromDate: body.fromDate,
             toDate: body.toDate,
@@ -1112,12 +980,20 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
             updates,
             Array.isArray(body.attachments) ? body.attachments : undefined
         );
+        if (updatedRaw?._removedKeys?.length && b2.isB2Configured()) {
+            for (const staleKey of updatedRaw._removedKeys) {
+                b2.deleteB2Object(staleKey).catch((e) => {
+                    console.warn('  ⚠️ Could not delete replaced B2 object:', staleKey, e.message);
+                });
+            }
+            delete updatedRaw._removedKeys;
+        }
         const updated = await b2.signCertificateAttachments(updatedRaw);
         await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
         console.error('  ❌ Update certificate error:', err.message);
-        return res.status(500).json({ error: 'Failed to update record.' });
+        return res.status(err.statusCode || 500).json({ error: err.message || 'Failed to update record.' });
     }
 });
 
@@ -1147,8 +1023,15 @@ app.delete('/certificates/:id', requireAuth, async (req, res) => {
             return res.status(403).json({ error: 'You can only delete your own records.' });
         }
 
-        await db.softDeleteCertificate(req.params.id);
-        broadcastCertDeleted(req.params.id);
+        const deleted = await db.softDeleteCertificate(req.params.id);
+        if (deleted?.objectKeys?.length && b2.isB2Configured()) {
+            for (const key of deleted.objectKeys) {
+                b2.deleteB2Object(key).catch((e) => {
+                    console.warn('  ⚠️ Could not delete B2 object:', key, e.message);
+                });
+            }
+        }
+        broadcastCertDeleted(req.params.id, existing.studentId);
         return res.json({ deleted: true, id: req.params.id });
     } catch (err) {
         return res.status(500).json({ error: 'Failed to delete record.' });
@@ -1239,6 +1122,11 @@ app.get('/admin/bulk-download', requireAuth, requireAdmin, async (req, res) => {
         const rows = await db.queryAttachmentsForBulkDownload({ ownerRole, categorySlug, userId, verified });
         if (rows.length === 0) {
             return res.status(404).json({ error: 'No matching attachments found for the selected filter.' });
+        }
+        if (rows.length > MAX_BULK_FILES) {
+            return res.status(400).json({
+                error: `Too many files (${rows.length}) for a single archive. Filter by Role, Category, or Student (max ${MAX_BULK_FILES} files).`
+            });
         }
 
         const zipLabel = [
@@ -1354,7 +1242,7 @@ app.post('/admin/accounts/import', requireAuth, requireAdmin, async (req, res) =
                     email: acc.email ? acc.email.trim().toLowerCase() : null,
                     department: acc.department || '',
                     designation: acc.designation || '',
-                    secretHash: acc.password ? hashSecret(acc.password) : ''
+                    secretHash: acc.password ? hashSecret(String(acc.password)) : ''
                 });
                 upserted++;
             } else if (acc.rollNumber && acc.aaparId) {
@@ -1374,6 +1262,10 @@ app.post('/admin/accounts/import', requireAuth, requireAdmin, async (req, res) =
     }
 });
 
+app.use((req, res) => {
+    return res.status(404).json({ error: 'Endpoint not found.' });
+});
+
 // --- GLOBAL ERROR HANDLER ---
 app.use((err, req, res, next) => {
     if (err.type === 'request.aborted' || err.code === 'ECONNABORTED') return;
@@ -1387,6 +1279,9 @@ app.use((err, req, res, next) => {
 //  START SERVER & GRACEFUL SHUTDOWN
 // ============================================================
 async function startServer() {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
+        throw new Error('JWT_SECRET must be configured (minimum 16 characters).');
+    }
     await runSeed();
 
     server.listen(PORT, '0.0.0.0', () => {

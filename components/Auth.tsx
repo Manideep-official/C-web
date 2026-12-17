@@ -331,7 +331,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
       if (roleTab === 'ADMIN') {
         const res = await api.loginAdmin(adminEmail.trim().toLowerCase(), adminPassword.trim());
         if (res?.user) {
-          onLogin({ ...res.user, aaparId: adminPassword.trim() });
+          onLogin(res.user);
         }
         return;
       }
@@ -386,7 +386,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
         firebaseIdToken: googleIdToken || undefined,
       });
       if (res?.user) {
-        onLogin({ ...res.user, aaparId: personalPassword });
+        onLogin(res.user);
       }
     } catch (err: any) {
       setError(err.message || 'Incorrect password.');
@@ -425,7 +425,7 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
         profile,
       });
       if (res?.user) {
-        onLogin({ ...res.user, aaparId: personalPassword });
+        onLogin(res.user);
       }
     } catch (err: any) {
       setError(err.message || 'Account setup failed.');

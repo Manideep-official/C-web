@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Attachment } from '../types';
 import { getFileLocal, saveFileLocal } from '../services/persistence';
-import { getApiUrl } from '../services/api';
+import { getApiUrl, getAuthToken } from '../services/api';
 import { Loader2 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 
@@ -87,10 +87,23 @@ export const CachedMedia: React.FC<CachedMediaProps> = ({ attachment, className,
                     return;
                 }
 
-                let response = await fetch(resolvedUrl);
+                const token = getAuthToken();
+                const backendAuthHeaders = (targetUrl: string): RequestInit | undefined => {
+                    const isBackendProxy =
+                        !targetUrl.includes('backblazeb2.com') &&
+                        (targetUrl.startsWith('/api-proxy/') ||
+                            targetUrl.startsWith('/b2/') ||
+                            targetUrl.startsWith('/uploads/') ||
+                            (getApiUrl() && targetUrl.startsWith(getApiUrl())));
+                    return isBackendProxy && token
+                        ? { headers: { Authorization: `Bearer ${token}` } }
+                        : undefined;
+                };
+
+                let response = await fetch(resolvedUrl, backendAuthHeaders(resolvedUrl));
                 if (!response.ok && attachment.key) {
                     const refreshUrl = resolveMediaUrl(`/b2/${attachment.key}`);
-                    response = await fetch(refreshUrl);
+                    response = await fetch(refreshUrl, backendAuthHeaders(refreshUrl));
                 }
                 if (!response.ok) {
                     throw new Error(`HTTP ${response.status}`);
@@ -106,7 +119,18 @@ export const CachedMedia: React.FC<CachedMediaProps> = ({ attachment, className,
                 if (isMounted) { setSrc(savedUrl); setLoading(false); }
             } catch (e) {
                 if (isMounted) {
-                    setSrc(resolveMediaUrl(attachment.url));
+                    const fallback = resolveMediaUrl(attachment.url);
+                    const isBackendProxy =
+                        !fallback.includes('backblazeb2.com') &&
+                        (fallback.startsWith('/api-proxy/') ||
+                            fallback.startsWith('/b2/') ||
+                            fallback.startsWith('/uploads/') ||
+                            (getApiUrl() && fallback.startsWith(getApiUrl())));
+                    if (isBackendProxy || !fallback) {
+                        setError(true);
+                    } else {
+                        setSrc(fallback);
+                    }
                     setLoading(false);
                 }
             }

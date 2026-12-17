@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { User, Certificate, Attachment } from '../types';
 import { Upload, Award, Search, Filter, Plus, X, Video, Calendar, Edit2, Trash2, ChevronLeft, ChevronRight, Loader2, CheckCircle2, WifiOff, Link as LinkIcon, RefreshCw, Menu, Layers } from 'lucide-react';
 import { format, isSameMonth, compareDesc } from 'date-fns';
-import { setApiUrl, getApiUrl, api } from '../services/api'; 
+import { api } from '../services/api'; 
 import { saveFileLocal } from '../services/persistence';
 import { ACTIVITY_CATEGORIES } from '../constants';
 import { CachedMedia } from './CachedMedia';
@@ -135,6 +135,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchedUser, setSearchedUser] = useState<User | null>(null);
+  const [searchedUserCertificates, setSearchedUserCertificates] = useState<Certificate[]>([]);
   const [isSyncingStudent, setIsSyncingStudent] = useState(false);
 
   // Profile Form State
@@ -146,6 +147,17 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     year: user.year || '1st',
     branch: user.branch || 'AI&ML',
   });
+
+  useEffect(() => {
+    setProfileForm({
+      name: user.name,
+      email: user.email || '',
+      bio: user.bio || '',
+      mobile: user.mobile || '',
+      year: user.year || '1st',
+      branch: user.branch || 'AI&ML',
+    });
+  }, [user.name, user.email, user.bio, user.mobile, user.year, user.branch]);
 
   // Certificate Form State
   const [isEditing, setIsEditing] = useState(false);
@@ -167,9 +179,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   
   // Use UploadingAttachment to track progress
   const [attachments, setAttachments] = useState<UploadingAttachment[]>([]);
-
-  // Server URL State for Settings
-  const [tempServerUrl, setTempServerUrl] = useState(getApiUrl());
 
   // Online status listener
   useEffect(() => {
@@ -302,34 +311,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   }, [myCertificates, filterSector, filterType]);
 
   const globalAnalyticsData = useMemo(() => {
-    // Only count certificates from active students in the same year
-    const studentIds = new Set(allUsers.filter(u => 
-        u.role?.toLowerCase() === 'student' && 
-        u.rollNumber !== 'ADMIN' &&
-        (!user.year || u.year === user.year)
-    ).map(s => s.id));
-    
-    const allFilteredCerts = certificates.filter(c => {
-        if (c.isDeleted) return false;
-        if (!studentIds.has(c.studentId)) return false; // Ignore ghost or admin certs
-        return matchesCategoryFilters(c);
-    });
-
-    const totalAchievements = allFilteredCerts.length;
-    const totalWins = allFilteredCerts.filter(c => c.achievementLevel && c.achievementLevel.trim() !== '').length;
-    
     const typeCounts: Record<string, number> = {};
-    allFilteredCerts.forEach(c => {
+    filteredMyCertificates.forEach(c => {
       typeCounts[c.type] = (typeCounts[c.type] || 0) + 1;
     });
-    
+
     const topActivities = Object.entries(typeCounts)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 3)
       .map(([type, count]) => ({ type, count }));
-      
-    return { totalAchievements, totalWins, topActivities };
-  }, [certificates, allUsers, user.year, filterSector, filterType]);
+
+    return {
+      totalAchievements: filteredMyCertificates.length,
+      totalWins: filteredMyCertificates.filter(c => c.achievementLevel && c.achievementLevel.trim() !== '').length,
+      topActivities,
+    };
+  }, [filteredMyCertificates]);
 
   const myAnalyticsData = useMemo(() => {
     const totalAchievements = filteredMyCertificates.length;
@@ -339,12 +336,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
 
   const selectedCert = useMemo(() => myCertificates.find(c => c.id === selectedCertId), [myCertificates, selectedCertId]);
 
-  const searchedUserCertificates = useMemo(() => {
-    if (!searchedUser) return [];
-    return certificates
-      .filter(c => c.studentId === searchedUser.id && !c.isDeleted)
-      .sort((a,b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate)));
-  }, [certificates, searchedUser]);
+  const isSafeHttpUrl = (url?: string) => Boolean(url && /^https?:\/\//i.test(url.trim()));
 
   // Only show attachments that have real remote URLs for searched students
   // (idb:// and blob: URLs only exist on the original uploader's device)
@@ -378,32 +370,48 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     return { achievementLabel, linkLabel, organizerLabel };
   };
 
-  const handleSearch = (e: React.FormEvent) => {
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) {
+    const q = searchQuery.trim();
+    if (!q) {
       setSearchedUser(null);
+      setSearchedUserCertificates([]);
       return;
     }
-    const found = allUsers.find(u => u.rollNumber.toLowerCase() === searchQuery.toLowerCase() && u.role === 'STUDENT');
-    if (found) {
-      setSearchedUser(found);
+    setIsSyncingStudent(true);
+    try {
+      const res = await api.searchStudentByRoll(q);
+      setSearchedUser(res.user);
+      setSearchedUserCertificates(
+        res.certificates.sort((a, b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate)))
+      );
       setSelectedCertId(null);
-    } else {
-      alert('Student not found with this Roll Number');
+    } catch (err: any) {
+      alert(err?.message || 'Student not found with this Roll Number');
       setSearchedUser(null);
+      setSearchedUserCertificates([]);
+    } finally {
+      setIsSyncingStudent(false);
     }
   };
 
   const clearSearch = () => {
     setSearchQuery('');
     setSearchedUser(null);
+    setSearchedUserCertificates([]);
   };
 
   const handleSyncSearchedStudent = async () => {
-    if (!searchedUser || !onForceSync || isSyncingStudent) return;
+    if (!searchedUser || isSyncingStudent) return;
     setIsSyncingStudent(true);
     try {
-      await onForceSync(searchedUser.id);
+      const res = await api.searchStudentByRoll(searchedUser.rollNumber);
+      setSearchedUser(res.user);
+      setSearchedUserCertificates(
+        res.certificates.sort((a, b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate)))
+      );
+    } catch (_) {
+      alert('Failed to refresh student records.');
     } finally {
       setIsSyncingStudent(false);
     }
@@ -412,21 +420,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
   const handleCloseDetail = () => {
       setSelectedCertId(null);
       setSearchedUser(null);
+      setSearchedUserCertificates([]);
   };
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    // 1. Update Profile
-    onUpdateProfile(profileForm);
-
-    // 2. Check Server URL
-    if (tempServerUrl !== getApiUrl()) {
-        const confirmChange = window.confirm("Changing the server URL will reload the application. Continue?");
-        if (confirmChange) {
-            setApiUrl(tempServerUrl); // This reloads the page
-            return;
-        }
-    }
+    const { email: _ignoredEmail, ...safeProfile } = profileForm;
+    onUpdateProfile(safeProfile);
     setIsSettingsOpen(false);
   };
 
@@ -496,16 +496,31 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
 
   const handleFileSelection = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files) return;
-    const files: File[] = Array.from(e.target.files);
+    const rawFiles: File[] = Array.from(e.target.files);
+    e.target.value = '';
+    const maxBytes = 25 * 1024 * 1024;
+    const files = rawFiles.filter((f) => {
+      if (f.size > maxBytes) {
+        alert(`${f.name} exceeds the 25 MB upload limit.`);
+        return false;
+      }
+      return true;
+    });
+    if (files.length === 0) return;
     
     // Only do local preview — NO server upload yet
     const tempAttachments: UploadingAttachment[] = await Promise.all(files.map(async (file) => {
-      const id = Math.random().toString(36).substr(2, 9);
+      const id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       // Persistent Local Save to IndexedDB immediately (for offline resilience)
       const localUrl = await saveFileLocal(file, id);
       return {
         id: id,
-        url: localUrl, 
+        url: localUrl,
+        fileName: file.name,
+        mimeType: file.type,
         type: file.type.startsWith('video') ? 'video' : 'image' as 'image' | 'video',
         progress: 100,
         status: 'done' as const
@@ -599,7 +614,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
       onEdit(updatedCert);
       setSelectedCertId(currentCertId); 
     } else {
-      const newId = Math.random().toString(36).substr(2, 9);
+      const newId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
       const newCert: Certificate = { ...baseCert, id: newId, studentId: user.id };
       onUpload(newCert);
       setSelectedCertId(newId);
@@ -921,11 +939,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                             </div>
 
                             <div className="space-y-3">
-                                {selectedCert.referenceLink && (
+                                {isSafeHttpUrl(selectedCert.referenceLink) && (
                                     <a 
                                         href={selectedCert.referenceLink} 
                                         target="_blank" 
-                                        rel="noreferrer"
+                                        rel="noopener noreferrer"
                                         className="flex items-center gap-2 text-[#B8490D] hover:text-[#EC691F] text-sm font-semibold p-3 bg-[#FFF4EC] rounded-xl border border-[#FAD4BD] transition-colors"
                                     >
                                         <LinkIcon size={16} /> Open Reference Link
@@ -965,12 +983,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-zinc-700 mb-1">Email Address</label>
+                                <label className="block text-xs font-medium text-zinc-700 mb-1">Verified Email Address</label>
                                 <input 
                                     type="email" 
                                     value={profileForm.email} 
-                                    onChange={e => setProfileForm({...profileForm, email: e.target.value})}
-                                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 text-sm focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 outline-none"
+                                    disabled
+                                    readOnly
+                                    className="w-full px-3 py-2.5 rounded-xl bg-zinc-100 border border-zinc-200 text-sm text-zinc-500 cursor-not-allowed outline-none"
                                 />
                             </div>
                             <div>

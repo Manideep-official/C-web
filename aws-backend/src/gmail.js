@@ -50,6 +50,15 @@ function generateNumericOtp(digits = 6) {
     return String(crypto.randomInt(min, max));
 }
 
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function encodeBase64Url(input) {
     return Buffer.from(input, 'utf8')
         .toString('base64')
@@ -120,18 +129,19 @@ async function sendPasswordResetOtpEmail({ toEmail, recipientName, otp, roleLabe
     }
 
     const cfg = getGmailConfig();
-    const safeName = recipientName || 'User';
+    const safeName = escapeHtml(recipientName || 'User');
+    const safeRole = escapeHtml(roleLabel || 'User');
     const htmlBody = `
         <div style="font-family: Inter, Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff;">
             <div style="margin-bottom: 16px;">
-                <span style="display:inline-block; background:#4f46e5; color:#ffffff; font-weight:800; font-size:18px; padding:8px 14px; border-radius:10px;">C-web</span>
+                <span style="display:inline-block; background:#EC691F; color:#ffffff; font-weight:800; font-size:18px; padding:8px 14px; border-radius:10px;">C-web</span>
             </div>
-            <h2 style="margin:0 0 8px; color:#0f172a; font-size:20px;">Password Reset Verification Code</h2>
-            <p style="margin:0 0 18px; color:#475569; font-size:14px; line-height:1.5;">
-                Hello ${safeName}, use this OTP to reset your <strong>${roleLabel}</strong> password on C-web:
+            <h2 style="margin:0 0 8px; color:#18181b; font-size:20px;">Password Reset Verification Code</h2>
+            <p style="margin:0 0 18px; color:#52525b; font-size:14px; line-height:1.5;">
+                Hello ${safeName}, use this OTP to reset your <strong>${safeRole}</strong> password on C-web:
             </p>
-            <div style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:12px; padding:18px; text-align:center; margin-bottom:18px;">
-                <span style="font-family: monospace; font-size:32px; font-weight:900; letter-spacing:8px; color:#312e81;">${otp}</span>
+            <div style="background:#FFF4EC; border:1px solid #FAD4BD; border-radius:12px; padding:18px; text-align:center; margin-bottom:18px;">
+                <span style="font-family: monospace; font-size:32px; font-weight:900; letter-spacing:8px; color:#B8490D;">${escapeHtml(otp)}</span>
             </div>
             <p style="margin:0; color:#64748b; font-size:12px;">
                 This code expires in <strong>5 minutes</strong>. If you did not request a password reset, ignore this email.

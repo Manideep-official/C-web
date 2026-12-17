@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS users (
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
     firebase_uid VARCHAR(128) NULL UNIQUE,
     password_hash TEXT NULL,
+    token_version INT NOT NULL DEFAULT 0,
     roll_number VARCHAR(64) NOT NULL,
     faculty_id VARCHAR(64) NULL,
     role ENUM('STUDENT', 'FACULTY', 'ADMIN') NOT NULL,

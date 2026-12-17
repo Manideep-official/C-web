@@ -99,17 +99,25 @@ async function seedValidFaculty() {
         for (const item of records) {
             const facId = (item.facultyId || item.faculty_id || '').trim().toUpperCase();
             const name = (item.name || '').trim();
+            const rawSecret = String(item.secret || item.pin || item.password || '').trim();
             if (!facId || !name) continue;
             if (facSet.has(facId)) {
                 await conn.execute(
                     `UPDATE valid_accounts
-                     SET name = ?, department = ?, designation = ?, email = COALESCE(?, email), updated_at = CURRENT_TIMESTAMP(3)
+                     SET name = ?,
+                         department = ?,
+                         designation = ?,
+                         email = COALESCE(?, email),
+                         secret_hash = IF(? <> '', ?, secret_hash),
+                         updated_at = CURRENT_TIMESTAMP(3)
                      WHERE account_type = 'FACULTY' AND UPPER(faculty_id) = ?`,
                     [
                         name,
                         item.department || '',
                         item.designation || '',
                         item.email ? item.email.trim().toLowerCase() : null,
+                        rawSecret,
+                        rawSecret ? hashSecret(rawSecret) : '',
                         facId
                     ]
                 );
@@ -121,7 +129,7 @@ async function seedValidFaculty() {
                 [
                     facId,
                     item.email ? item.email.trim().toLowerCase() : null,
-                    item.password ? hashSecret(String(item.password).trim()) : '',
+                    rawSecret ? hashSecret(rawSecret) : '',
                     name,
                     item.department || '',
                     item.designation || ''

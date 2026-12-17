@@ -12,6 +12,7 @@ const {
     hashSecret,
     verifySecret,
     validateStrongPassword,
+    setTokenVersionChecker,
     signToken,
     signStepToken,
     verifyStepToken,
@@ -24,7 +25,7 @@ const {
 const b2 = require('../src/b2');
 const gmail = require('../src/gmail');
 const { verifyFirebaseIdToken } = require('../src/firebaseAuth');
-const { mapUserRow, mapCertificateRow, toMysqlDate, splitSqlStatements, slugifyCategory } = require('../src/db');
+const { mapUserRow, mapCertificateRow, toMysqlDate, splitSqlStatements, slugifyCategory, sanitizeHttpUrl } = require('../src/db');
 
 test('hashSecret, verifySecret, validateStrongPassword, and stepToken validate auth steps', () => {
     const hash = hashSecret('MyStrongPass#1');
@@ -50,7 +51,7 @@ test('hashSecret, verifySecret, validateStrongPassword, and stepToken validate a
     assert.throws(() => verifyStepToken(sessionToken), /Invalid step token purpose/);
 });
 
-test('JWT signToken, requireAuth, requireAdmin, and requireAdminOrFaculty enforce 3-role RBAC', () => {
+test('JWT signToken, requireAuth, requireAdmin, and requireAdminOrFaculty enforce 3-role RBAC', async () => {
     const studentToken = signToken({ id: 's_1', role: 'STUDENT', rollNumber: '24KN1A6164' });
     const facultyToken = signToken({ id: 'fac_1', role: 'FACULTY', rollNumber: 'FAC001', facultyId: 'FAC001' });
     const adminToken = signToken({ id: 'admin_1', role: 'ADMIN', rollNumber: 'ADMIN' });
@@ -67,17 +68,17 @@ test('JWT signToken, requireAuth, requireAdmin, and requireAdminOrFaculty enforc
     };
 
     const res1 = makeRes();
-    requireAuth({ headers: {} }, res1, () => {});
+    await requireAuth({ headers: {} }, res1, () => {});
     assert.equal(res1.statusCode, 401);
 
     const reqStudent = { headers: { authorization: `Bearer ${studentToken}` } };
-    requireAuth(reqStudent, makeRes(), () => {});
+    await requireAuth(reqStudent, makeRes(), () => {});
     const res2 = makeRes();
     requireAdmin(reqStudent, res2, () => {});
     assert.equal(res2.statusCode, 403);
 
     const reqFaculty = { headers: { authorization: `Bearer ${facultyToken}` } };
-    requireAuth(reqFaculty, makeRes(), () => {});
+    await requireAuth(reqFaculty, makeRes(), () => {});
     let facOrAdminOk = false;
     requireAdminOrFaculty(reqFaculty, makeRes(), () => { facOrAdminOk = true; });
     assert.equal(facOrAdminOk, true);
@@ -86,7 +87,7 @@ test('JWT signToken, requireAuth, requireAdmin, and requireAdminOrFaculty enforc
     assert.equal(res3.statusCode, 403);
 
     const reqAdmin = { headers: { authorization: `Bearer ${adminToken}` } };
-    requireAuth(reqAdmin, makeRes(), () => {});
+    await requireAuth(reqAdmin, makeRes(), () => {});
     let adminOk = false;
     requireAdmin(reqAdmin, makeRes(), () => { adminOk = true; });
     assert.equal(adminOk, true);
@@ -158,15 +159,15 @@ test('Google Gmail API OTP helpers validate emails, mask addresses, and build RF
     assert.match(decoded, /Code: 123456/);
 });
 
-test('socketAuthMiddleware rejects unauthenticated sockets and accepts valid JWT', () => {
+test('socketAuthMiddleware rejects unauthenticated sockets and accepts valid JWT', async () => {
     const token = signToken({ id: 's_1', role: 'STUDENT', rollNumber: '24KN1A6164' });
     let errResult = null;
-    socketAuthMiddleware({ handshake: {} }, (err) => { errResult = err; });
+    await socketAuthMiddleware({ handshake: {} }, (err) => { errResult = err; });
     assert.ok(errResult instanceof Error);
 
     let okErr = 'unset';
     const sock = { handshake: { auth: { token } } };
-    socketAuthMiddleware(sock, (err) => { okErr = err; });
+    await socketAuthMiddleware(sock, (err) => { okErr = err; });
     assert.equal(okErr, undefined);
     assert.equal(sock.user.sub, 's_1');
 });
@@ -195,6 +196,35 @@ test('Backblaze B2 hierarchical tree keys, document MIME types, and private buck
     });
     assert.ok(studentPresign.key.startsWith('student/internships/24kn1a6164/'));
     assert.equal(studentPresign.uploadUrl.includes('x-amz-checksum-crc32'), false);
+    assert.equal(b2.isKeyOwnedByUser(studentPresign.key, 'STUDENT', '24KN1A6164'), true);
+    assert.equal(b2.isKeyOwnedByUser(studentPresign.key, 'STUDENT', '24KN1A6108'), false);
+    assert.equal(b2.isKeyOwnedByUser('student/hackathons/24kn1a6164/../other/a.jpg', 'STUDENT', '24KN1A6164'), false);
+    assert.equal(b2.isKeyOwnedByUser(studentPresign.key, 'FACULTY', '24KN1A6164'), false);
+});
+
+test('Token version revocation invalidates stale JWTs and sanitizeHttpUrl blocks javascript: URIs', async () => {
+    setTokenVersionChecker(async (userId) => (userId === 'u_reset' ? 2 : 0));
+    try {
+        const staleToken = signToken({ id: 'u_reset', role: 'STUDENT', rollNumber: '24KN1A6164', tokenVersion: 1 });
+        const freshToken = signToken({ id: 'u_reset', role: 'STUDENT', rollNumber: '24KN1A6164', tokenVersion: 2 });
+
+        const resStale = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(o) { this.body = o; return this; } };
+        let nextCalled = false;
+        await requireAuth({ headers: { authorization: `Bearer ${staleToken}` } }, resStale, () => { nextCalled = true; });
+        assert.equal(resStale.statusCode, 401);
+        assert.equal(nextCalled, false);
+
+        const resFresh = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(o) { this.body = o; return this; } };
+        await requireAuth({ headers: { authorization: `Bearer ${freshToken}` } }, resFresh, () => { nextCalled = true; });
+        assert.equal(nextCalled, true);
+
+        assert.equal(sanitizeHttpUrl('https://example.com/cert'), 'https://example.com/cert');
+        assert.equal(sanitizeHttpUrl('http://example.com/cert'), 'http://example.com/cert');
+        assert.equal(sanitizeHttpUrl('javascript:alert(1)'), '');
+        assert.equal(sanitizeHttpUrl('data:text/html,xss'), '');
+    } finally {
+        setTokenVersionChecker(null);
+    }
 });
 
 test('mapUserRow sanitizes peer PII and mapCertificateRow normalizes extraFields', () => {
@@ -247,6 +277,7 @@ test('MySQL schema defines all 5 tables, foreign keys, password/firebase columns
     assert.equal(statements.length, 5);
     assert.match(schemaSql, /firebase_uid VARCHAR\(128\) NULL UNIQUE/);
     assert.match(schemaSql, /password_hash TEXT NULL/);
+    assert.match(schemaSql, /token_version INT NOT NULL DEFAULT 0/);
     assert.match(schemaSql, /CONSTRAINT fk_certificates_student[\s\S]*FOREIGN KEY \(student_id\) REFERENCES users\(id\)/);
     assert.match(schemaSql, /CONSTRAINT fk_certificates_verifier[\s\S]*FOREIGN KEY \(verified_by\) REFERENCES users\(id\)/);
     assert.match(schemaSql, /CONSTRAINT fk_attachments_certificate[\s\S]*FOREIGN KEY \(certificate_id\) REFERENCES certificates\(id\)/);
@@ -268,5 +299,178 @@ test('MySQL schema defines all 5 tables, foreign keys, password/firebase columns
         const key = `${match[1].toUpperCase()} ${match[2]}`;
         assert.equal(seenRoutes.has(key), false, `Duplicate route detected: ${key}`);
         seenRoutes.add(key);
+    }
+});
+
+test('All login flows (Faculty Name+ID without PIN, Student Roll+AAPAR, Google, Admin, Forgot Password) respond cleanly', async () => {
+    const db = require('../src/db');
+    const firebaseAuthModule = require('../src/firebaseAuth');
+    const { app } = require('../server');
+
+    const originals = {
+        findValidFaculty: db.findValidFaculty,
+        findValidStudent: db.findValidStudent,
+        findValidAdmin: db.findValidAdmin,
+        getUserRawByFacultyId: db.getUserRawByFacultyId,
+        getUserRawByRoll: db.getUserRawByRoll,
+        getUserById: db.getUserById,
+        getUserRawById: db.getUserRawById,
+        getUserByFirebaseOrEmail: db.getUserByFirebaseOrEmail,
+        createUser: db.createUser,
+        setUserPasswordAndGoogle: db.setUserPasswordAndGoogle,
+        updateUserProfile: db.updateUserProfile,
+        isFirebaseUidClaimedByOtherUser: db.isFirebaseUidClaimedByOtherUser,
+        isEmailClaimedByOtherUser: db.isEmailClaimedByOtherUser,
+        getLatestOtpForEmail: db.getLatestOtpForEmail,
+        createOtpChallenge: db.createOtpChallenge,
+        getOtpChallenge: db.getOtpChallenge,
+        consumeOtpChallenge: db.consumeOtpChallenge,
+        incrementUserTokenVersion: db.incrementUserTokenVersion,
+        getUserTokenVersion: db.getUserTokenVersion,
+        verifyFirebaseIdToken: firebaseAuthModule.verifyFirebaseIdToken
+    };
+
+    const studentHash = hashSecret('123456789012');
+    const adminHash = hashSecret('AdminPass#1');
+    const facUserPassHash = hashSecret('FacultyPass#1');
+    let facUser = {
+        id: 'fac_fac001',
+        name: 'Dr. Sample Faculty',
+        email: 'fac@gmail.com',
+        email_verified: 1,
+        firebase_uid: 'uid-fac-1',
+        password_hash: facUserPassHash,
+        token_version: 0,
+        roll_number: 'FAC001',
+        faculty_id: 'FAC001',
+        role: 'FACULTY',
+        department: 'AI&ML',
+        designation: 'Professor',
+        year: 'N/A',
+        branch: '',
+        mobile: '',
+        bio: ''
+    };
+    let stuUser = null;
+    let otpStore = null;
+
+    db.findValidFaculty = async (id) => (id === 'FAC001' ? { faculty_id: 'FAC001', name: 'Dr. Sample Faculty', department: 'AI&ML', designation: 'Professor', secret_hash: '' } : null);
+    db.findValidStudent = async (roll) => (roll === '24KN1A6100' ? { roll_number: '24KN1A6100', name: 'Student One', department: 'AI&ML', secret_hash: studentHash } : null);
+    db.findValidAdmin = async (email) => (email === 'admin@cweb.edu' ? { email: 'admin@cweb.edu', name: 'Admin', secret_hash: adminHash } : null);
+    db.getUserRawByFacultyId = async (id) => (id === 'FAC001' ? facUser : null);
+    db.getUserRawByRoll = async (roll) => (roll === '24KN1A6100' ? stuUser : null);
+    db.getUserById = async (id) => (id === 'fac_fac001' ? mapUserRow(facUser) : stuUser && id === stuUser.id ? mapUserRow(stuUser) : id === 'admin_admincwebedu' ? { id, name: 'Admin', email: 'admin@cweb.edu', role: 'ADMIN', rollNumber: 'ADMIN', tokenVersion: 0 } : null);
+    db.getUserRawById = async (id) => (id === 'fac_fac001' ? facUser : stuUser);
+    db.getUserByFirebaseOrEmail = async (uid) => (uid === 'uid-fac-1' ? mapUserRow(facUser) : null);
+    db.isFirebaseUidClaimedByOtherUser = async () => false;
+    db.isEmailClaimedByOtherUser = async () => false;
+    db.createUser = async (u) => {
+        if (u.role === 'STUDENT') {
+            stuUser = { ...u, email_verified: 1, firebase_uid: u.firebaseUid, password_hash: u.passwordHash, token_version: 0, roll_number: u.rollNumber };
+            return mapUserRow(stuUser);
+        }
+        return { ...u, tokenVersion: 0 };
+    };
+    db.setUserPasswordAndGoogle = async (id, upd) => {
+        if (id === 'fac_fac001' && upd.passwordHash) facUser.password_hash = upd.passwordHash;
+        return db.getUserById(id);
+    };
+    db.updateUserProfile = async (id) => db.getUserById(id);
+    db.getLatestOtpForEmail = async () => null;
+    db.createOtpChallenge = async (ch) => { otpStore = ch; };
+    db.getOtpChallenge = async (id) => (otpStore && otpStore.challengeId === id ? { ...otpStore, challenge_id: id, account_type: otpStore.accountType, account_key: otpStore.accountKey, otp_hash: otpStore.otpHash, expires_at: new Date(Date.now() + 60000), attempts: 0, max_attempts: 5 } : null);
+    db.consumeOtpChallenge = async () => {};
+    db.incrementUserTokenVersion = async () => { facUser.token_version += 1; };
+    db.getUserTokenVersion = async (id) => (id === 'fac_fac001' ? facUser.token_version : 0);
+    firebaseAuthModule.verifyFirebaseIdToken = async (tok) => (
+        tok === 'stu-google-tok'
+            ? { uid: 'uid-stu-1', email: 'student1@gmail.com', name: 'Student One', emailVerified: true }
+            : { uid: 'uid-fac-1', email: 'fac@gmail.com', name: 'Dr. Sample Faculty', emailVerified: true }
+    );
+
+    const httpServer = app.listen(0);
+    const { port } = httpServer.address();
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+        // 1. Faculty Step 1 (Name + Faculty ID ONLY — no secret PIN)
+        const facStep1 = await fetch(`${base}/auth/verify-registry`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'FACULTY', name: 'Dr. Sample Faculty', facultyId: 'FAC001' })
+        });
+        assert.equal(facStep1.status, 200);
+        const facStep1Json = await facStep1.json();
+        assert.equal(facStep1Json.hasPassword, true);
+
+        // 2. Faculty Step 2 Password Login
+        const facLogin = await fetch(`${base}/auth/login-password`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ stepToken: facStep1Json.stepToken, password: 'FacultyPass#1' })
+        });
+        assert.equal(facLogin.status, 200);
+        const facLoginJson = await facLogin.json();
+        assert.ok(facLoginJson.token);
+        assert.equal(facLoginJson.user.role, 'FACULTY');
+
+        // 3. Direct Google Sign-In
+        const gRes = await fetch(`${base}/auth/google`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken: 'fac-google-tok' })
+        });
+        assert.equal(gRes.status, 200);
+        assert.equal((await gRes.json()).user.facultyId, 'FAC001');
+
+        // 4. Student Step 1 (wrong AAPAR fails, right AAPAR succeeds) + Step 2 Setup
+        const badStu = await fetch(`${base}/auth/verify-registry`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'STUDENT', rollNumber: '24KN1A6100', aaparId: '0000' })
+        });
+        assert.equal(badStu.status, 401);
+
+        const goodStu = await fetch(`${base}/auth/verify-registry`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'STUDENT', rollNumber: '24KN1A6100', aaparId: '123456789012' })
+        });
+        assert.equal(goodStu.status, 200);
+        const goodStuJson = await goodStu.json();
+        assert.equal(goodStuJson.hasPassword, false);
+
+        const stuSetup = await fetch(`${base}/auth/setup-account`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                stepToken: goodStuJson.stepToken,
+                password: 'StudentPass#1',
+                firebaseIdToken: 'stu-google-tok',
+                profile: { name: 'Student One', year: '2nd', branch: 'AI&ML' }
+            })
+        });
+        assert.equal(stuSetup.status, 200);
+        assert.equal((await stuSetup.json()).user.role, 'STUDENT');
+
+        // 5. Admin Login
+        const admRes = await fetch(`${base}/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'ADMIN', email: 'admin@cweb.edu', password: 'AdminPass#1' })
+        });
+        assert.equal(admRes.status, 200);
+        assert.equal((await admRes.json()).user.role, 'ADMIN');
+
+        // 6. Removed /verify/:id & protected /b2/* return 404 / 401
+        const verifyGone = await fetch(`${base}/verify/abc123`);
+        assert.equal(verifyGone.status, 404);
+        const b2Protected = await fetch(`${base}/b2/student/hackathons/24kn1a6100/test.png`);
+        assert.equal(b2Protected.status, 401);
+    } finally {
+        Object.assign(db, originals);
+        firebaseAuthModule.verifyFirebaseIdToken = originals.verifyFirebaseIdToken;
+        setTokenVersionChecker(null);
+        await new Promise((resolve) => httpServer.close(resolve));
     }
 });

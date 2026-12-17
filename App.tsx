@@ -4,8 +4,8 @@ import { StudentDashboard } from './components/StudentDashboard';
 import { FacultyPortal } from './components/FacultyPortal';
 import FacultyDashboard from './components/FacultyDashboard';
 import { User, UserRole, Certificate, AuthState, AppNotification, Attachment } from './types';
-import { loadState, saveState, getBlobLocal, isRemoteUrl, isLocalUrl, saveFileLocal } from './services/persistence';
-import { api, getAuthToken, clearAuthToken } from './services/api';
+import { loadState, saveState, clearState, getBlobLocal, isRemoteUrl, isLocalUrl, saveFileLocal } from './services/persistence';
+import { api, getApiUrl, getAuthToken, clearAuthToken } from './services/api';
 import { signOutFirebase } from './services/firebase';
 import {
   connectWebSocket,
@@ -327,10 +327,14 @@ const App: React.FC = () => {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     clearAuthToken();
     signOutFirebase();
     disconnectWebSocket();
+    await clearState();
+    setUsers([]);
+    setCertificates([]);
+    setNotifications([]);
     setAuthState({
       isAuthenticated: false,
       user: null
@@ -355,7 +359,7 @@ const App: React.FC = () => {
     if (navigator.onLine && getAuthToken() && !hasPendingLocal) {
       try {
         const saved = await api.createCertificate(newCert);
-        setCertificates(prev => prev.map(c => (c.id === saved.id ? saved : c)));
+        setCertificates(prev => prev.map(c => (c.id === newCert.id || c.id === saved.id ? saved : c)));
       } catch (e: any) {
         alert(e?.message || 'Failed to save certificate to server.');
       }
@@ -408,7 +412,7 @@ const App: React.FC = () => {
     if (navigator.onLine && getAuthToken()) {
       try {
         const saved = await api.updateMyProfile(updatedData);
-        setAuthState(prev => ({ ...prev, user: { ...saved, aaparId: optimisticUser.aaparId } }));
+        setAuthState(prev => ({ ...prev, user: saved }));
         setUsers(prev => prev.map(u => (u.id === saved.id ? saved : u)));
       } catch (e: any) {
         console.error('Failed to update profile:', e);
@@ -448,11 +452,21 @@ const App: React.FC = () => {
       const cacheTargetId = targetStudentId || authState.user?.id;
       if (cacheTargetId) {
         const targetCerts = serverData.certificates.filter((c: Certificate) => c.studentId === cacheTargetId);
+        const token = getAuthToken();
+        const apiBase = getApiUrl();
         for (const cert of targetCerts) {
           for (const att of cert.attachments || []) {
             if (isRemoteUrl(att.url)) {
               try {
-                const res = await fetch(att.url);
+                const isBackendMedia =
+                  !att.url.includes('backblazeb2.com') &&
+                  (att.url.startsWith('/b2/') ||
+                    att.url.startsWith('/uploads/') ||
+                    (apiBase && att.url.startsWith(apiBase)));
+                const res = await fetch(
+                  att.url,
+                  isBackendMedia && token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+                );
                 if (res.ok) {
                   const blob = await res.blob();
                   await saveFileLocal(blob, att.id);
