@@ -227,7 +227,12 @@ function uploadViaBackendProxy(
           reject(new Error('Upload response parse error'));
         }
       } else {
-        reject(new Error(`Upload failed (${xhr.status})`));
+        let message = `Upload failed (${xhr.status})`;
+        try {
+          const parsed = JSON.parse(xhr.response);
+          if (parsed?.error) message = parsed.error;
+        } catch (_) {}
+        reject(new Error(message));
       }
     };
     xhr.onerror = () => reject(new Error('Network Error during upload'));

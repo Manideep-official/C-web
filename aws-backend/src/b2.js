@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const {
     S3Client,
@@ -7,6 +8,13 @@ const {
     DeleteObjectCommand
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
+const {
+    B2_URL_CACHE_TTL_SECONDS,
+    cacheGetString,
+    cacheSetString,
+    cacheDel,
+    getB2UrlCacheKey
+} = require('./redis');
 
 const MAX_UPLOAD_BYTES = (Number(process.env.MAX_UPLOAD_MB) || 25) * 1024 * 1024;
 const PRESIGN_GET_EXPIRES_SECONDS = Number(process.env.B2_GET_EXPIRES_SECONDS) || 7200;
@@ -205,17 +213,51 @@ async function uploadBufferToB2({ ownerRole, category, userFolder, userId, buffe
     };
 }
 
+async function uploadFilePathToB2({ ownerRole, category, userFolder, userId, filePath, contentType, sizeBytes, originalName }) {
+    const b2 = getB2Client();
+    if (!b2) return null;
+
+    const stat = await fs.promises.stat(filePath);
+    const actualSize = Number.isFinite(Number(sizeBytes)) && Number(sizeBytes) > 0 ? Number(sizeBytes) : stat.size;
+    const { normalizedType, ext } = validateUploadMeta(contentType, actualSize, originalName);
+    const key = buildObjectKey({ ownerRole, category, userFolder, userId, ext, originalName });
+
+    const stream = fs.createReadStream(filePath);
+    await b2.client.send(new PutObjectCommand({
+        Bucket: b2.config.bucket,
+        Key: key,
+        Body: stream,
+        ContentLength: actualSize,
+        ContentType: normalizedType
+    }));
+
+    return {
+        url: buildStoredUrl(b2.config, key),
+        key,
+        id: path.basename(key),
+        size: actualSize
+    };
+}
+
 async function createPresignedGetUrl(key, expiresIn = PRESIGN_GET_EXPIRES_SECONDS) {
     const b2 = getB2Client();
     if (!b2 || !key) return null;
     if (b2.config.publicUrl) {
         return `${b2.config.publicUrl}/${key}`;
     }
+    const cacheKey = getB2UrlCacheKey(key);
+    const cachedUrl = await cacheGetString(cacheKey);
+    if (cachedUrl) {
+        return cachedUrl;
+    }
     const command = new GetObjectCommand({
         Bucket: b2.config.bucket,
         Key: key
     });
-    return getSignedUrl(b2.client, command, { expiresIn });
+    const signedUrl = await getSignedUrl(b2.client, command, { expiresIn });
+    const cacheTtl = Math.max(60, Math.min(expiresIn - 300, B2_URL_CACHE_TTL_SECONDS));
+    await cacheSetString(cacheKey, signedUrl, cacheTtl);
+    return signedUrl;
 }
 
 async function getB2ObjectStream(key) {
@@ -261,6 +303,7 @@ async function signCertificateList(certs = []) {
 async function deleteB2Object(key) {
     const b2 = getB2Client();
     if (!b2 || !key) return;
+    await cacheDel(getB2UrlCacheKey(key));
     await b2.client.send(new DeleteObjectCommand({
         Bucket: b2.config.bucket,
         Key: key
@@ -278,6 +321,7 @@ module.exports = {
     validateUploadMeta,
     createPresignedUpload,
     uploadBufferToB2,
+    uploadFilePathToB2,
     createPresignedGetUrl,
     getB2ObjectStream,
     signCertificateAttachments,

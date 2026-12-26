@@ -3,6 +3,10 @@ services:
     image: mysql:8.4
     container_name: cweb-mysql
     restart: unless-stopped
+    command:
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=100
+      - --performance-schema=OFF
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-cweb}
@@ -17,6 +21,27 @@ services:
       retries: 10
       start_period: 20s
 
+  redis:
+    image: redis:7-alpine
+    container_name: cweb-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --maxmemory
+      - 192mb
+      - --maxmemory-policy
+      - noeviction
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   backend:
     build:
       context: .
@@ -26,14 +51,18 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - .env
     environment:
       - PORT=${PORT:-3000}
       - DATA_DIR=/app/data
       - UPLOAD_DIR=/app/uploads
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - MYSQL_HOST=mysql
       - MYSQL_PORT=3306
+      - MYSQL_POOL_MAX=${MYSQL_POOL_MAX:-15}
       - MYSQL_USER=${MYSQL_USER:-cweb}
       - MYSQL_PASSWORD=${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-cweb}
@@ -48,6 +77,29 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cweb-worker
+    restart: unless-stopped
+    command: ["node", "worker.js"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      - DATA_DIR=/app/data
+      - UPLOAD_DIR=/app/uploads
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - WORKER_UPLOAD_CONCURRENCY=${WORKER_UPLOAD_CONCURRENCY:-2}
+    volumes:
+      - ./data:/app/data
+      - ./uploads:/app/uploads
+    healthcheck:
+      disable: true
 
   cloudflared:
     image: cloudflare/cloudflared:latest

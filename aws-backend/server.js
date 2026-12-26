@@ -33,9 +33,25 @@ const b2 = require('./src/b2');
 const firebaseAuth = require('./src/firebaseAuth');
 const gmail = require('./src/gmail');
 const cloudflareAccess = require('./src/cloudflareAccess');
+const redis = require('./src/redis');
+const uploadQueue = require('./src/uploadQueue');
 const { runSeed } = require('./src/seed');
 
-setTokenVersionChecker(db.getUserTokenVersion);
+async function getCachedUserTokenVersion(userId) {
+    if (!userId) return null;
+    const cacheKey = redis.getTokenVersionCacheKey(userId);
+    const cached = await redis.cacheGetString(cacheKey);
+    if (cached !== null) {
+        return Number(cached);
+    }
+    const ver = await db.getUserTokenVersion(userId);
+    if (ver !== null && ver !== undefined) {
+        await redis.cacheSetString(cacheKey, String(ver), redis.TOKEN_VER_CACHE_TTL_SECONDS);
+    }
+    return ver;
+}
+
+setTokenVersionChecker(getCachedUserTokenVersion);
 
 // ============================================================
 //  CONFIGURATION
@@ -141,17 +157,42 @@ function validateUserAttachmentsOwnership(attachments, ownerRole, userFolder, is
     }
 }
 
-// Local fallback uploads (used only when Backblaze B2 is not configured, protected by JWT)
-if (!fs.existsSync(path.resolve(UPLOAD_DIR))) {
-    fs.mkdirSync(path.resolve(UPLOAD_DIR), { recursive: true });
+// Local fallback uploads + temp disk spool dir for BullMQ uploads
+const RESOLVED_UPLOAD_DIR = path.resolve(UPLOAD_DIR);
+const UPLOAD_TMP_DIR = path.join(RESOLVED_UPLOAD_DIR, 'tmp');
+fs.mkdirSync(UPLOAD_TMP_DIR, { recursive: true });
+
+async function loadScopedBootstrapCached(reqUser) {
+    const isAdmin = reqUser.role === 'ADMIN';
+    const cacheKey = await redis.buildVersionedCacheKey('bootstrap', {
+        userId: isAdmin ? '' : reqUser.sub,
+        extra: isAdmin ? 'ADMIN' : reqUser.role
+    });
+    const cached = await redis.cacheGetJson(cacheKey);
+    if (cached) return cached;
+
+    const [users, rawCertificates] = await Promise.all([
+        db.getUsersForRequester(reqUser),
+        isAdmin ? db.getCertificates() : db.getCertificates({ studentId: reqUser.sub })
+    ]);
+    const certificates = await b2.signCertificateList(rawCertificates);
+    const payload = { users, certificates };
+    await redis.cacheSetJson(cacheKey, payload, redis.CACHE_TTL_SECONDS);
+    return payload;
 }
+
 app.get('/uploads/:filename', requireAuth, async (req, res) => {
     try {
         const safeFile = path.basename(String(req.params.filename || ''));
         if (!safeFile || safeFile.includes('..')) {
             return res.status(400).json({ error: 'Invalid file name.' });
         }
-        const active = await db.findActiveAttachmentByLocalUrl(`/uploads/${safeFile}`);
+        const metaKey = await redis.buildVersionedCacheKey('att-local', { extra: safeFile });
+        let active = await redis.cacheGetJson(metaKey);
+        if (!active) {
+            active = await db.findActiveAttachmentByLocalUrl(`/uploads/${safeFile}`);
+            if (active) await redis.cacheSetJson(metaKey, active, 180);
+        }
         if (!active) {
             return res.status(404).json({ error: 'Media not found.' });
         }
@@ -161,7 +202,7 @@ app.get('/uploads/:filename', requireAuth, async (req, res) => {
         if (!isAdmin && !isOwner && !isPeerStudent) {
             return res.status(403).json({ error: 'Access denied.' });
         }
-        const fullPath = path.join(path.resolve(UPLOAD_DIR), safeFile);
+        const fullPath = path.join(RESOLVED_UPLOAD_DIR, safeFile);
         if (!fs.existsSync(fullPath)) {
             return res.status(404).json({ error: 'File not found.' });
         }
@@ -195,13 +236,8 @@ io.on('connection', async (socket) => {
     console.log(`  🔌 WS connected (${connectedClients} online) — ${identityLabel} [${user.role}]`);
 
     try {
-        const isAdmin = user.role === 'ADMIN';
-        const [users, rawCertificates] = await Promise.all([
-            db.getUsersForRequester(user),
-            isAdmin ? db.getCertificates() : db.getCertificates({ studentId: user.sub })
-        ]);
-        const certificates = await b2.signCertificateList(rawCertificates);
-        socket.emit('sync_state', { users, certificates });
+        const payload = await loadScopedBootstrapCached(user);
+        socket.emit('sync_state', payload);
     } catch (err) {
         console.warn('  ⚠️ WS initial state error:', err.message);
     }
@@ -243,7 +279,12 @@ app.get('/b2/*', requireAuth, async (req, res) => {
         if (!key || key.includes('..') || !b2.isB2Configured()) {
             return res.status(404).json({ error: 'Media not found.' });
         }
-        const active = await db.findActiveAttachmentByKey(key);
+        const metaKey = await redis.buildVersionedCacheKey('att-b2', { extra: key });
+        let active = await redis.cacheGetJson(metaKey);
+        if (!active) {
+            active = await db.findActiveAttachmentByKey(key);
+            if (active) await redis.cacheSetJson(metaKey, active, 180);
+        }
         if (!active) {
             return res.status(404).json({ error: 'Media not found or deleted.' });
         }
@@ -713,18 +754,24 @@ app.post('/auth/password-reset/verify', authLimiter, async (req, res) => {
             if (adminUser) {
                 await db.setUserPasswordAndGoogle(adminUser.id, { passwordHash: newHash });
                 await db.incrementUserTokenVersion(adminUser.id);
+                await redis.invalidateTokenVersionCache(adminUser.id);
+                await redis.bumpUserCache(adminUser.id);
             }
         } else if (challenge.account_type === 'FACULTY') {
             const facUser = await db.getUserRawByFacultyId(challenge.account_key);
             if (facUser) {
                 await db.setUserPasswordAndGoogle(facUser.id, { passwordHash: newHash });
                 await db.incrementUserTokenVersion(facUser.id);
+                await redis.invalidateTokenVersionCache(facUser.id);
+                await redis.bumpUserCache(facUser.id);
             }
         } else {
             const stuUser = await db.getUserRawByRoll(challenge.account_key);
             if (stuUser) {
                 await db.setUserPasswordAndGoogle(stuUser.id, { passwordHash: newHash });
                 await db.incrementUserTokenVersion(stuUser.id);
+                await redis.invalidateTokenVersionCache(stuUser.id);
+                await redis.bumpUserCache(stuUser.id);
             }
         }
 
@@ -796,13 +843,8 @@ app.get('/auth/me', requireAuth, async (req, res) => {
 // ============================================================
 app.get('/bootstrap', requireAuth, async (req, res) => {
     try {
-        const isAdmin = req.user.role === 'ADMIN';
-        const [users, rawCertificates] = await Promise.all([
-            db.getUsersForRequester(req.user),
-            isAdmin ? db.getCertificates() : db.getCertificates({ studentId: req.user.sub })
-        ]);
-        const certificates = await b2.signCertificateList(rawCertificates);
-        return res.json({ users, certificates });
+        const payload = await loadScopedBootstrapCached(req.user);
+        return res.json(payload);
     } catch (err) {
         console.error('  ❌ Bootstrap error:', err.message);
         return res.status(500).json({ error: 'Failed to load data.' });
@@ -811,8 +853,18 @@ app.get('/bootstrap', requireAuth, async (req, res) => {
 
 app.get('/users', requireAuth, async (req, res) => {
     try {
+        const isAdmin = req.user.role === 'ADMIN';
+        const cacheKey = await redis.buildVersionedCacheKey('users', {
+            userId: isAdmin ? '' : req.user.sub,
+            extra: req.user.role
+        });
+        const cached = await redis.cacheGetJson(cacheKey);
+        if (cached) return res.json(cached);
+
         const users = await db.getUsersForRequester(req.user);
-        return res.json({ users });
+        const payload = { users };
+        await redis.cacheSetJson(cacheKey, payload, redis.CACHE_TTL_SECONDS);
+        return res.json(payload);
     } catch (err) {
         return res.status(500).json({ error: 'Failed to load users.' });
     }
@@ -821,16 +873,22 @@ app.get('/users', requireAuth, async (req, res) => {
 // Scoped Peer Student Roll-Number Lookup (never exposes faculty or private fields)
 app.get('/students/search/:rollNumber', requireAuth, async (req, res) => {
     try {
-        const roll = String(req.params.rollNumber || '').trim();
+        const roll = String(req.params.rollNumber || '').trim().toUpperCase();
         if (!roll) {
             return res.status(400).json({ error: 'Roll number is required.' });
         }
+        const cacheKey = await redis.buildVersionedCacheKey('student-search', { extra: roll });
+        const cached = await redis.cacheGetJson(cacheKey);
+        if (cached) return res.json(cached);
+
         const result = await db.searchStudentByRollPublic(roll);
         if (!result) {
             return res.status(404).json({ error: 'Student not found with this Roll Number.' });
         }
         const signedCerts = await b2.signCertificateList(result.certificates);
-        return res.json({ user: result.user, certificates: signedCerts });
+        const payload = { user: result.user, certificates: signedCerts };
+        await redis.cacheSetJson(cacheKey, payload, redis.CACHE_TTL_SECONDS);
+        return res.json(payload);
     } catch (err) {
         return res.status(500).json({ error: 'Failed to search student.' });
     }
@@ -844,6 +902,7 @@ app.patch('/users/me', requireAuth, async (req, res) => {
             name, mobile, department, designation, year, branch, bio
         });
         if (!updated) return res.status(404).json({ error: 'User not found.' });
+        await Promise.all([redis.bumpUserCache(updated.id), redis.bumpGlobalCache()]);
         broadcastUserDelta(updated);
         return res.json({ user: updated });
     } catch (err) {
@@ -858,6 +917,7 @@ app.patch('/users/:id', requireAuth, requireAdmin, async (req, res) => {
             name, email, mobile, department, designation, year, branch, bio
         });
         if (!updated) return res.status(404).json({ error: 'User not found.' });
+        await Promise.all([redis.bumpUserCache(updated.id), redis.bumpGlobalCache()]);
         broadcastUserDelta(updated);
         return res.json({ user: updated });
     } catch (err) {
@@ -872,13 +932,26 @@ app.get('/certificates', requireAuth, async (req, res) => {
     try {
         const isAdmin = req.user.role === 'ADMIN';
         const { studentId, ownerRole, category } = req.query;
+        const effectiveStudentId = isAdmin ? (studentId ? String(studentId) : '') : req.user.sub;
+        const effectiveRole = isAdmin && ownerRole ? String(ownerRole).toUpperCase() : '';
+        const effectiveCategory = category ? String(category) : '';
+
+        const cacheKey = await redis.buildVersionedCacheKey('certs', {
+            userId: isAdmin ? '' : req.user.sub,
+            extra: `${effectiveStudentId}|${effectiveRole}|${effectiveCategory}`
+        });
+        const cached = await redis.cacheGetJson(cacheKey);
+        if (cached) return res.json(cached);
+
         const rawCertificates = await db.getCertificates({
-            studentId: isAdmin ? (studentId ? String(studentId) : undefined) : req.user.sub,
-            ownerRole: isAdmin && ownerRole ? String(ownerRole).toUpperCase() : undefined,
-            categorySlug: category ? String(category) : undefined
+            studentId: effectiveStudentId || undefined,
+            ownerRole: effectiveRole || undefined,
+            categorySlug: effectiveCategory || undefined
         });
         const certificates = await b2.signCertificateList(rawCertificates);
-        return res.json({ certificates });
+        const payload = { certificates };
+        await redis.cacheSetJson(cacheKey, payload, redis.CACHE_TTL_SECONDS);
+        return res.json(payload);
     } catch (err) {
         return res.status(500).json({ error: 'Failed to load certificates.' });
     }
@@ -936,6 +1009,7 @@ app.post('/certificates', requireAuth, async (req, res) => {
             Array.isArray(body.attachments) ? body.attachments : []
         );
         const created = await b2.signCertificateAttachments(createdRaw);
+        await Promise.all([redis.bumpUserCache(targetUserId), redis.bumpGlobalCache()]);
 
         await broadcastCertDelta(createdRaw);
         return res.status(201).json({ certificate: created });
@@ -996,6 +1070,7 @@ app.patch('/certificates/:id', requireAuth, async (req, res) => {
             delete updatedRaw._removedKeys;
         }
         const updated = await b2.signCertificateAttachments(updatedRaw);
+        await Promise.all([redis.bumpUserCache(existing.studentId), redis.bumpGlobalCache()]);
         await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
@@ -1013,6 +1088,7 @@ app.patch('/certificates/:id/verify', requireAuth, requireAdmin, async (req, res
         const updatedRaw = await db.verifyCertificate(req.params.id, verified, req.user.sub);
         if (!updatedRaw) return res.status(404).json({ error: 'Record not found.' });
         const updated = await b2.signCertificateAttachments(updatedRaw);
+        await Promise.all([redis.bumpUserCache(updatedRaw.studentId), redis.bumpGlobalCache()]);
         await broadcastCertDelta(updatedRaw);
         return res.json({ certificate: updated });
     } catch (err) {
@@ -1038,6 +1114,7 @@ app.delete('/certificates/:id', requireAuth, async (req, res) => {
                 });
             }
         }
+        await Promise.all([redis.bumpUserCache(existing.studentId), redis.bumpGlobalCache()]);
         broadcastCertDeleted(req.params.id, existing.studentId);
         return res.json({ deleted: true, id: req.params.id });
     } catch (err) {
@@ -1074,41 +1151,58 @@ app.post('/uploads/presign', requireAuth, async (req, res) => {
     }
 });
 
+// Disk-spooled multer storage (prevents 25MB RAM spikes on t3.small during upload bursts)
+const uploadStorage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, UPLOAD_TMP_DIR);
+    },
+    filename: (req, file, cb) => {
+        const safeExt = path.extname(file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10) || '.bin';
+        cb(null, `${Date.now()}-${crypto.randomUUID()}${safeExt}`);
+    }
+});
+
 const upload = multer({
-    storage: multer.memoryStorage(),
+    storage: uploadStorage,
     limits: { fileSize: b2.MAX_UPLOAD_BYTES }
 });
 
 app.post('/upload', requireAuth, upload.single('file'), async (req, res) => {
+    const tempFilePath = req.file?.path;
     try {
         if (!req.file) return res.status(400).json({ error: 'No file uploaded.' });
-        const { ext } = b2.validateUploadMeta(req.file.mimetype, req.file.size, req.file.originalname);
+        b2.validateUploadMeta(req.file.mimetype, req.file.size, req.file.originalname);
         const category = req.body?.category || req.query?.category || 'general';
         const ownerRole = req.user.role === 'FACULTY' ? 'FACULTY' : 'STUDENT';
         const userFolder = req.user.facultyId || req.user.rollNumber || req.user.sub;
 
-        if (b2.isB2Configured()) {
-            const uploaded = await b2.uploadBufferToB2({
-                ownerRole,
-                category,
-                userFolder,
-                userId: req.user.sub,
-                buffer: req.file.buffer,
-                contentType: req.file.mimetype,
-                originalName: req.file.originalname
-            });
-            console.log(`  ☁️ Uploaded to B2 (via proxy): ${uploaded.key}`);
-            return res.json(uploaded);
+        const jobPayload = {
+            tempFilePath,
+            originalName: req.file.originalname,
+            contentType: req.file.mimetype,
+            sizeBytes: req.file.size,
+            ownerRole,
+            category,
+            userFolder,
+            userId: req.user.sub
+        };
+
+        // Route proxy uploads through BullMQ worker when Redis is active so EC2 handles uploads smoothly
+        if (process.env.REDIS_URL && redis.isRedisReady()) {
+            const queuedResult = await uploadQueue.enqueueUploadJob(jobPayload);
+            console.log(`  ☁️ Processed via BullMQ worker: ${queuedResult.key || queuedResult.id}`);
+            return res.json(queuedResult);
         }
 
-        const filename = `${Date.now()}-${crypto.randomUUID()}${ext}`;
-        await fs.promises.writeFile(path.join(path.resolve(UPLOAD_DIR), filename), req.file.buffer);
-        return res.json({
-            url: `/uploads/${filename}`,
-            id: filename,
-            size: req.file.size
-        });
+        // Direct streamed fallback when Redis/Worker is not configured (e.g., local dev/tests)
+        const directResult = await uploadQueue.processUploadToStorage(jobPayload);
+        await uploadQueue.safeUnlink(tempFilePath);
+        if (directResult.key) {
+            console.log(`  ☁️ Uploaded to B2 (direct stream fallback): ${directResult.key}`);
+        }
+        return res.json(directResult);
     } catch (err) {
+        await uploadQueue.safeUnlink(tempFilePath);
         console.error('  ❌ Upload error:', err.message);
         return res.status(err.statusCode || 400).json({ error: err.message || 'Upload failed.' });
     }
@@ -1244,6 +1338,7 @@ app.post('/admin/bulk-import', requireAuth, cloudflareAccess.requireCloudflareAc
             await broadcastCertDelta(savedRaw);
         }
 
+        await redis.bumpGlobalCache();
         return res.json({ users: importedUsers, certificates: importedCerts });
     } catch (err) {
         console.error('  ❌ Bulk import error:', err.message);
@@ -1306,6 +1401,9 @@ async function startServer() {
     if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
         throw new Error('JWT_SECRET must be configured (minimum 16 characters).');
     }
+    if (redis.isRedisConfigured()) {
+        redis.getCacheClient();
+    }
     await runSeed();
 
     server.listen(PORT, '0.0.0.0', () => {
@@ -1315,6 +1413,7 @@ async function startServer() {
   ╠══════════════════════════════════════════════════╣
   ║  Port    : ${String(PORT).padEnd(37)}║
   ║  DB      : MySQL 8                              ║
+  ║  Redis   : ${(redis.isRedisConfigured() ? 'Configured (Cache + BullMQ)' : 'Disabled (Direct Fallback)').padEnd(37)}║
   ║  Storage : ${(b2.isB2Configured() ? 'Backblaze B2 (Tree)' : 'Local Disk Fallback').padEnd(37)}║
   ║  Google  : ${(firebaseAuth.isFirebaseAuthConfigured() ? 'Firebase Auth' : 'Unconfigured').padEnd(37)}║
   ║  Reset   : ${(gmail.isGmailApiConfigured() ? 'Google Gmail API' : 'Unconfigured').padEnd(37)}║
@@ -1327,11 +1426,11 @@ async function startServer() {
 }
 
 const gracefulShutdown = async (signal) => {
-    console.log(`\n  🛑 ${signal} received. Closing server and MySQL pool...`);
+    console.log(`\n  🛑 ${signal} received. Closing server, queues, Redis, and MySQL pool...`);
     server.close(async () => {
-        try {
-            await db.pool.end();
-        } catch (_) {}
+        try { await uploadQueue.closeUploadQueue(); } catch (_) {}
+        try { await redis.closeRedis(); } catch (_) {}
+        try { await db.pool.end(); } catch (_) {}
         process.exit(0);
     });
     setTimeout(() => process.exit(0), 5000).unref();

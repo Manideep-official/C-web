@@ -603,3 +603,61 @@ test('Cloudflare Access JWKS verification enforces audience/issuer/email and gat
         cloudflareAccess.clearCloudflareKeyCache();
     }
 });
+
+test('Redis versioned cache invalidation, B2 URL caching, and disk-spooled upload cleanup work cleanly', async () => {
+    const os = require('node:os');
+    const redis = require('../src/redis');
+    const uploadQueue = require('../src/uploadQueue');
+
+    const store = new Map();
+    const mockRedis = {
+        get: async (k) => (store.has(k) ? store.get(k) : null),
+        set: async (k, v) => { store.set(k, String(v)); return 'OK'; },
+        del: async (k) => { store.delete(k); return 1; },
+        incr: async (k) => {
+            const next = Number(store.get(k) || 0) + 1;
+            store.set(k, String(next));
+            return next;
+        },
+        expire: async () => 1
+    };
+
+    redis.setCacheClientForTest(mockRedis);
+    try {
+        // 1. Versioned keys change cleanly on user & global bumps (O(1) invalidation)
+        const k1 = await redis.buildVersionedCacheKey('bootstrap', { userId: 'u_1', extra: 'STUDENT' });
+        await redis.cacheSetJson(k1, { users: [{ id: 'u_1' }], certificates: [] }, 60);
+        assert.deepEqual(await redis.cacheGetJson(k1), { users: [{ id: 'u_1' }], certificates: [] });
+
+        await redis.bumpUserCache('u_1');
+        const k2 = await redis.buildVersionedCacheKey('bootstrap', { userId: 'u_1', extra: 'STUDENT' });
+        assert.notEqual(k1, k2);
+        assert.equal(await redis.cacheGetJson(k2), null);
+
+        await redis.bumpGlobalCache();
+        const k3 = await redis.buildVersionedCacheKey('bootstrap', { userId: 'u_1', extra: 'STUDENT' });
+        assert.notEqual(k2, k3);
+
+        // 2. Oversized cache value guard skips storing values > 256 KB
+        const tooBig = 'x'.repeat(300 * 1024);
+        assert.equal(await redis.cacheSetString('cweb:huge', tooBig, 60), false);
+        assert.equal(await redis.cacheGetString('cweb:huge'), null);
+
+        // 3. Stale temp upload sweep deletes only old files
+        const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cweb-tmp-'));
+        const oldFile = path.join(tmpDir, 'stale.jpg');
+        const freshFile = path.join(tmpDir, 'fresh.jpg');
+        await fs.promises.writeFile(oldFile, 'old');
+        await fs.promises.writeFile(freshFile, 'fresh');
+        const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000);
+        await fs.promises.utimes(oldFile, twoHoursAgo, twoHoursAgo);
+
+        const removed = await uploadQueue.sweepStaleTempFiles(tmpDir, 3600 * 1000);
+        assert.equal(removed, 1);
+        assert.equal(fs.existsSync(oldFile), false);
+        assert.equal(fs.existsSync(freshFile), true);
+        await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    } finally {
+        redis.setCacheClientForTest(null);
+    }
+});

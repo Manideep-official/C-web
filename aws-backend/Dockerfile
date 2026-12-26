@@ -5,11 +5,11 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install --omit=dev
 
-COPY server.js ./
+COPY server.js worker.js ./
 COPY src ./src
 COPY sql ./sql
 
-RUN mkdir -p /app/data /app/uploads
+RUN mkdir -p /app/data /app/uploads/tmp
 
 ENV NODE_ENV=production
 ENV PORT=3000
