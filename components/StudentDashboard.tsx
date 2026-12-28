@@ -242,6 +242,32 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
     };
   }, []);
 
+  // Desktop Keyboard Navigation (Escape to close, Arrow keys in viewer)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const s = stateRef.current;
+      if (e.key === 'Escape') {
+        if (s.viewingCert) setViewingCert(null);
+        else if (s.certToDelete) setCertToDelete(null);
+        else if (s.isLogoutConfirmOpen) setIsLogoutConfirmOpen(false);
+        else if (s.isAboutOpen) setIsAboutOpen(false);
+        else if (s.isModalOpen) setIsModalOpen(false);
+        else if (s.isSettingsOpen) setIsSettingsOpen(false);
+        else if (s.isSidebarOpen) setIsSidebarOpen(false);
+        else if (s.selectedCertId) setSelectedCertId(null);
+        else if (s.searchedUser) setSearchedUser(null);
+      } else if (s.viewingCert && s.viewingCert.attachments.length > 1) {
+        if (e.key === 'ArrowRight') {
+          setActiveSlideIndex(prev => (prev + 1) % s.viewingCert!.attachments.length);
+        } else if (e.key === 'ArrowLeft') {
+          setActiveSlideIndex(prev => (prev - 1 + s.viewingCert!.attachments.length) % s.viewingCert!.attachments.length);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   // --- DERIVED DATA ---
   
   const myCertificates = useMemo(() => certificates.filter(c => c.studentId === user.id && !c.isDeleted).sort((a,b) => compareDesc(new Date(a.fromDate), new Date(b.fromDate))), [certificates, user.id]);
@@ -697,6 +723,30 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                     />
                 </form>
          </div>
+
+         {/* Desktop Header Actions */}
+         <div className="hidden md:flex items-center gap-2.5 flex-shrink-0 md:order-4">
+           {onForceSync && (
+             <button
+               type="button"
+               disabled={isSyncing}
+               onClick={() => onForceSync()}
+               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-70 text-white text-xs font-bold transition-colors"
+               title="Sync latest achievements"
+             >
+               <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+               <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+             </button>
+           )}
+           <button
+             type="button"
+             onClick={openAddModal}
+             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold shadow-sm transition-colors"
+           >
+             <Plus size={16} />
+             <span>Add Achievement</span>
+           </button>
+         </div>
       </header>
 
       {/* 2. MAIN WORKSPACE */}
@@ -706,7 +756,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
          <div className="flex-1 flex flex-col min-w-0 bg-zinc-50/70">
             
             {/* List Content */}
-            <div className="flex-1 md:overflow-y-auto p-3.5 sm:p-6 pb-[calc(6rem+var(--sab))] md:pb-6">
+            <div className="flex-1 md:overflow-y-auto p-3.5 sm:p-6 pb-[calc(6rem+var(--sab))] md:pb-8">
+                <div className="max-w-[1600px] mx-auto">
                 
                 <div className="mb-3.5">
                     <h1 className="text-xl sm:text-2xl font-bold text-zinc-900 leading-tight">My Achievements</h1>
@@ -736,10 +787,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                     <div className="flex flex-col items-center justify-center h-64 text-zinc-400 border-2 border-dashed border-zinc-200 rounded-2xl bg-white p-6 text-center">
                         <Award size={44} className="mb-3 text-[#EC691F]/30" />
                         <p className="font-semibold text-zinc-700">No certificates found.</p>
-                        <p className="text-xs sm:text-sm mt-1">Tap + below to upload your first certificate.</p>
+                        <p className="text-xs sm:text-sm mt-1">Click Add Achievement to upload your first certificate.</p>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5">
                         {filteredMyCertificates.map(cert => (
                             <div 
                                key={cert.id} 
@@ -776,6 +827,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
                         ))}
                     </div>
                 )}
+                </div>
             </div>
          </div>
 
@@ -1250,10 +1302,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({ user, allUse
         </div>
       )}
 
-      {/* --- FLOATING ACTION BUTTON --- */}
+      {/* --- FLOATING ACTION BUTTON (Mobile) --- */}
       <button 
         onClick={openAddModal}
-        className="fixed bottom-[calc(1.25rem+var(--sab))] right-5 z-20 bg-[#EC691F] hover:bg-[#D35814] active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all"
+        className="md:hidden fixed bottom-[calc(1.25rem+var(--sab))] right-5 z-20 bg-[#EC691F] hover:bg-[#D35814] active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all"
         title="Add Achievement"
       >
         <Plus size={28} />

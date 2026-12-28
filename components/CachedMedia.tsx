@@ -34,7 +34,12 @@ function resolveMediaUrl(url: string): string {
         !url.includes('.r2.dev') &&
         !url.includes('r2.cloudflarestorage.com')
     ) {
-        if (typeof window !== 'undefined' && window.location.hostname === 'localhost' && !Capacitor.isNativePlatform()) {
+        if (
+            import.meta.env.DEV &&
+            typeof window !== 'undefined' &&
+            window.location.hostname === 'localhost' &&
+            !Capacitor.isNativePlatform()
+        ) {
             return `/api-proxy${mediaPath}`;
         }
         return `${getApiUrl()}${mediaPath}`;

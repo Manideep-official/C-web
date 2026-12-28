@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
       '/auth',
       '/bootstrap',
       '/users',
+      '/students',
       '/certificates',
       '/uploads',
       '/upload',

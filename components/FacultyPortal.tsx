@@ -22,6 +22,11 @@ import {
   BookOpen,
   Menu,
   Layers,
+  Search,
+  RefreshCw,
+  CheckCircle2,
+  Clock,
+  Award,
 } from 'lucide-react';
 
 interface FacultyPortalProps {
@@ -49,6 +54,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
 }) => {
   const [filterSector, setFilterSector] = useState('ALL');
   const [filterType, setFilterType] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<Certificate | null>(null);
   const [certToDelete, setCertToDelete] = useState<Certificate | null>(null);
@@ -104,6 +110,20 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (navRef.current.certToDelete) setCertToDelete(null);
+      else if (navRef.current.logoutConfirmOpen) setLogoutConfirmOpen(false);
+      else if (navRef.current.aboutOpen) setAboutOpen(false);
+      else if (navRef.current.modalOpen) setModalOpen(false);
+      else if (navRef.current.settingsOpen) setSettingsOpen(false);
+      else if (navRef.current.sidebarOpen) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
   const myRecords = useMemo(
     () =>
       certificates
@@ -113,15 +133,20 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   );
 
   const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return myRecords.filter((r) => {
       if (filterSector !== 'ALL') {
         const sectorTypes = FACULTY_ACTIVITY_CATEGORIES.filter((c) => c.sector === filterSector).map((c) => String(c.type));
         if (!sectorTypes.includes(r.type)) return false;
       }
       if (filterType !== 'ALL' && r.type !== filterType) return false;
+      if (q) {
+        const hay = `${r.title} ${r.category} ${r.type} ${r.description || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
-  }, [myRecords, filterSector, filterType]);
+  }, [myRecords, filterSector, filterType, searchQuery]);
 
   const sectorFilterOptions = useMemo(() => {
     return [
@@ -150,6 +175,10 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
   }, [myRecords, filterSector]);
 
   const verifiedCount = myRecords.filter((r) => r.verified).length;
+  const activeCategoriesCount = useMemo(
+    () => new Set(myRecords.map((r) => r.type)).size,
+    [myRecords]
+  );
 
   const topActivities = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -178,8 +207,8 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
 
   return (
     <div className="min-h-screen-safe bg-zinc-50/70 text-zinc-800 flex flex-col">
-      {/* Clean Header (Menu Sidebar + Brand) */}
-      <header className="bg-[#EC691F] text-white px-3.5 sm:px-8 pt-[calc(var(--sat)+0.75rem)] pb-3.5 flex items-center justify-between gap-2 shadow-sm sticky top-0 z-30">
+      {/* Clean Header (Menu Sidebar + Brand + Desktop Quick Actions) */}
+      <header className="bg-[#EC691F] text-white px-3.5 sm:px-8 pt-[calc(var(--sat)+0.75rem)] pb-3.5 flex items-center justify-between gap-3 shadow-sm sticky top-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -202,12 +231,84 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
             </p>
           </div>
         </div>
+
+        <div className="hidden md:flex items-center gap-2.5 flex-shrink-0">
+          <button
+            type="button"
+            disabled={isSyncing}
+            onClick={() => onForceSync()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-70 text-white text-xs font-bold transition-colors"
+            title="Sync latest records"
+          >
+            <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+            <span>{isSyncing ? 'Syncing...' : 'Sync'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingRecord(null);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-[#EC691F] hover:bg-[#FFF4EC] text-xs font-extrabold shadow-sm transition-colors"
+          >
+            <Plus size={16} />
+            <span>Add Activity</span>
+          </button>
+        </div>
       </header>
 
-      <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-8 py-5 pb-[calc(5.5rem+var(--sab))] space-y-5 flex-1">
+      <main className="max-w-[1440px] w-full mx-auto px-3.5 sm:px-8 py-5 sm:py-6 pb-[calc(5.5rem+var(--sab))] md:pb-10 space-y-5 flex-1">
+        {/* Desktop Executive Heading + Summary Cards */}
+        <div className="hidden sm:flex items-end justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-black text-zinc-900 tracking-tight">My Faculty Portfolio</h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              {user.designation || 'Faculty'} • {user.department || 'Institution'}
+            </p>
+          </div>
+        </div>
 
-        {/* Dual Sector & Activity Type Filter */}
-        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-zinc-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="bg-white rounded-2xl border border-zinc-200 p-4 shadow-sm flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#FFF4EC] text-[#EC691F] flex items-center justify-center flex-shrink-0">
+              <Award size={20} />
+            </div>
+            <div>
+              <p className="text-2xl font-black text-zinc-900 leading-none">{myRecords.length}</p>
+              <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-wide mt-1">Total Activities</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-zinc-200 p-4 shadow-sm flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0">
+              <CheckCircle2 size={20} />
+            </div>
+            <div>
+              <p className="text-2xl font-black text-emerald-700 leading-none">{verifiedCount}</p>
+              <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-wide mt-1">Verified</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-zinc-200 p-4 shadow-sm flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
+              <Clock size={20} />
+            </div>
+            <div>
+              <p className="text-2xl font-black text-zinc-900 leading-none">{myRecords.length - verifiedCount}</p>
+              <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-wide mt-1">Pending Review</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-zinc-200 p-4 shadow-sm flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-zinc-100 text-zinc-700 flex items-center justify-center flex-shrink-0">
+              <Layers size={20} />
+            </div>
+            <div>
+              <p className="text-2xl font-black text-zinc-900 leading-none">{activeCategoriesCount}</p>
+              <p className="text-[11px] font-bold text-zinc-500 uppercase tracking-wide mt-1">Activity Types</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Sector, Activity Type & Search Filter Bar */}
+        <div className="bg-white rounded-2xl p-3 sm:p-4 border border-zinc-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           <CustomSelect
             title="Select Sector"
             value={filterSector}
@@ -226,26 +327,62 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
             searchable
             options={categoryTypeOptions}
           />
+          <div className="relative sm:col-span-2 lg:col-span-1">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search title, category, or notes..."
+              className="w-full h-full min-h-[44px] pl-9 pr-8 py-2.5 rounded-xl bg-zinc-50 border border-zinc-200 focus:bg-white focus:border-[#EC691F] focus:ring-2 focus:ring-[#EC691F]/15 text-xs sm:text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 p-1"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Activity Cards */}
         {filteredRecords.length === 0 ? (
-          <div className="bg-white rounded-3xl p-10 text-center border border-zinc-200">
-            <p className="text-zinc-500 font-medium mb-4 text-sm">
-              No faculty activities submitted in this category yet.
+          <div className="bg-white rounded-3xl p-12 text-center border border-dashed border-zinc-300">
+            <p className="text-zinc-600 font-semibold mb-1.5 text-sm">
+              {searchQuery.trim()
+                ? `No activities match "${searchQuery.trim()}".`
+                : 'No faculty activities submitted in this category yet.'}
             </p>
-            <button
-              onClick={() => {
-                setEditingRecord(null);
-                setModalOpen(true);
-              }}
-              className="px-5 py-2.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white text-sm font-bold"
-            >
-              Add First Activity
-            </button>
+            <p className="text-xs text-zinc-400 mb-5">
+              {searchQuery.trim()
+                ? 'Try clearing your search or changing the sector filter.'
+                : 'Upload certificates, publications, or FDP records to get started.'}
+            </p>
+            {searchQuery.trim() ? (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="px-5 py-2.5 rounded-xl bg-zinc-100 hover:bg-zinc-200 text-zinc-800 text-sm font-bold transition-colors"
+              >
+                Clear Search
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  setEditingRecord(null);
+                  setModalOpen(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#EC691F] hover:bg-[#D35814] text-white text-sm font-bold transition-colors"
+              >
+                Add First Activity
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
             {filteredRecords.map((cert) => {
               const extraEntries = Object.entries(cert.extraFields || {}).filter(
                 ([k, v]) =>
@@ -258,7 +395,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
               return (
                 <div
                   key={cert.id}
-                  className="bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-hidden flex flex-col"
+                  className="bg-white rounded-2xl border border-zinc-200 hover:border-[#FAD4BD] hover:shadow-md transition-all shadow-sm overflow-hidden flex flex-col"
                 >
                   {/* Preview Header */}
                   <div className="relative h-40 bg-zinc-100 flex items-center justify-center overflow-hidden">
@@ -434,7 +571,7 @@ export const FacultyPortal: React.FC<FacultyPortalProps> = ({
           setEditingRecord(null);
           setModalOpen(true);
         }}
-        className="fixed bottom-[calc(1.25rem+var(--sab))] right-5 z-20 bg-[#EC691F] hover:bg-[#D35814] active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all"
+        className="md:hidden fixed bottom-[calc(1.25rem+var(--sab))] right-5 z-20 bg-[#EC691F] hover:bg-[#D35814] active:scale-95 text-white w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-all"
         title="Submit Faculty Activity"
       >
         <Plus size={28} />

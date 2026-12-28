@@ -1,6 +1,7 @@
 
 import { User, Certificate, AppNotification, AuthState } from '../types';
 import { MOCK_USERS, INITIAL_CERTIFICATES } from '../constants';
+import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 
 const DB_NAME = 'CertiVault_DB';
@@ -193,7 +194,9 @@ export const clearState = async () => {
             tx.oncomplete = () => resolve();
             tx.onerror = () => resolve();
         });
-        await Preferences.remove({ key: STORAGE_KEY });
+        if (Capacitor.isNativePlatform()) {
+            await Preferences.remove({ key: STORAGE_KEY });
+        }
     } catch (e) {
         console.error("Failed to clear state", e);
     }

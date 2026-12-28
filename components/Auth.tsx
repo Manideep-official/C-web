@@ -539,14 +539,15 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
   const currentStepIdx = stage === 'STEP1' ? 1 : 2;
 
   return (
-    <div className="min-h-screen-safe flex flex-col bg-zinc-50 font-sans">
-      {/* Unique Architectural Orange Header */}
-      <div className="relative bg-[#EC691F] text-white pt-[calc(var(--sat)+1.5rem)] pb-16 px-5 overflow-hidden">
+    <div className="min-h-screen-safe flex flex-col lg:flex-row bg-zinc-50 font-sans">
+      {/* Architectural Orange Header (Mobile/Tablet) + Brand Showcase Panel (Desktop) */}
+      <div className="relative bg-[#EC691F] text-white pt-[calc(var(--sat)+1.5rem)] pb-16 px-5 lg:w-[46%] xl:w-[48%] lg:min-h-screen-safe lg:py-12 lg:px-12 xl:px-16 lg:flex lg:flex-col lg:justify-between overflow-hidden flex-shrink-0">
         {/* Crisp geometric rings (no blur/neon) */}
-        <div className="absolute -top-12 -right-12 w-44 h-44 rounded-full border-[18px] border-white/10 pointer-events-none" />
-        <div className="absolute -bottom-16 -left-10 w-36 h-36 rounded-full border-[14px] border-white/10 pointer-events-none" />
+        <div className="absolute -top-12 -right-12 lg:-top-24 lg:-right-24 w-44 h-44 lg:w-80 lg:h-80 rounded-full border-[18px] lg:border-[32px] border-white/10 pointer-events-none" />
+        <div className="absolute -bottom-16 -left-10 lg:-bottom-28 lg:-left-20 w-36 h-36 lg:w-72 lg:h-72 rounded-full border-[14px] lg:border-[28px] border-white/10 pointer-events-none" />
 
-        <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center">
+        {/* Mobile/Tablet Centered Header */}
+        <div className="relative z-10 max-w-md mx-auto flex flex-col items-center text-center lg:hidden">
           <div className="flex items-center gap-2.5 bg-white px-4 py-2.5 rounded-2xl shadow-md mb-3">
             <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 object-contain rounded-lg" />
             <span className="text-2xl font-black tracking-tight app-logo text-zinc-900">
@@ -563,15 +564,97 @@ const Auth: React.FC<AuthProps> = ({ onLogin, existingUsers }) => {
                   : 'Student Sign In'}
           </p>
         </div>
+
+        {/* Desktop Brand & Trust Panel */}
+        <div className="hidden lg:flex relative z-10 items-center gap-3">
+          <div className="flex items-center gap-2.5 bg-white px-4 py-2.5 rounded-2xl shadow-lg">
+            <img src="/logo.png" alt="C-web Logo" className="w-9 h-9 object-contain rounded-lg" />
+            <span className="text-2xl font-black tracking-tight app-logo text-zinc-900">
+              C-<span className="text-[#EC691F]">web</span>
+            </span>
+          </div>
+          <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] bg-white/20 px-3 py-1.5 rounded-full">
+            Achievement Portal
+          </span>
+        </div>
+
+        <div className="hidden lg:block relative z-10 max-w-lg my-auto py-8">
+          <h1 className="text-4xl xl:text-5xl font-black leading-[1.08] tracking-tight mb-4">
+            Institutional Achievement Vault
+          </h1>
+          <p className="text-base text-white/90 leading-relaxed mb-8">
+            Submit, verify, and manage student and faculty certificates directly from your browser with live cloud sync and verified institutional access.
+          </p>
+          <div className="grid grid-cols-1 gap-3 text-sm">
+            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-sm rounded-2xl px-4 py-3 border border-white/15">
+              <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
+                <ShieldCheck size={18} />
+              </div>
+              <div>
+                <p className="font-bold text-white leading-tight">Verified Registry Sign-In</p>
+                <p className="text-xs text-white/80">Protected access for registered students and faculty</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-sm rounded-2xl px-4 py-3 border border-white/15">
+              <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
+                <CheckCircle2 size={18} />
+              </div>
+              <div>
+                <p className="font-bold text-white leading-tight">Direct Browser Access</p>
+                <p className="text-xs text-white/80">Same features and live data as the Android mobile app</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 bg-white/10 backdrop-blur-sm rounded-2xl px-4 py-3 border border-white/15">
+              <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center flex-shrink-0">
+                <GraduationCap size={18} />
+              </div>
+              <div>
+                <p className="font-bold text-white leading-tight">Real-Time Portfolio Sync</p>
+                <p className="text-xs text-white/80">Secure cloud evidence storage with instant updates</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="hidden lg:flex relative z-10 items-center justify-between text-xs text-white/80">
+          <span>
+            {stage.startsWith('FORGOT')
+              ? 'Password Recovery'
+              : roleTab === 'ADMIN' && ALLOW_ADMIN_UI
+                ? 'Admin Gateway'
+                : roleTab === 'FACULTY'
+                  ? 'Faculty Sign In Portal'
+                  : 'Student Sign In Portal'}
+          </span>
+          <span className="font-semibold">Powered by Octoide</span>
+        </div>
       </div>
 
-      {/* Overlapping Elevated Sheet */}
-      <div className="flex-1 flex flex-col items-center px-3.5 sm:px-4 -mt-9 pb-[calc(1.5rem+var(--sab))] relative z-10">
+      {/* Overlapping Elevated Sheet (Mobile/Tablet) + Centered Panel (Desktop) */}
+      <div className="flex-1 flex flex-col items-center lg:justify-center px-3.5 sm:px-6 lg:px-10 -mt-9 lg:mt-0 pb-[calc(1.5rem+var(--sab))] lg:py-10 relative z-10">
         <div
           onTouchStart={handleCardTouchStart}
           onTouchEnd={handleCardTouchEnd}
-          className="w-full max-w-md bg-white p-5 sm:p-7 rounded-3xl shadow-xl border border-zinc-200/80"
+          className="w-full max-w-md bg-white p-5 sm:p-7 lg:p-8 rounded-3xl shadow-xl lg:shadow-lg border border-zinc-200/80"
         >
+          <div className="hidden lg:block mb-5">
+            <h2 className="text-2xl font-black text-zinc-900 tracking-tight">
+              {stage.startsWith('FORGOT')
+                ? 'Reset your password'
+                : roleTab === 'ADMIN' && ALLOW_ADMIN_UI
+                  ? 'Admin Gateway'
+                  : stage === 'STEP2_SETUP'
+                    ? 'Complete account setup'
+                    : stage === 'STEP2_LOGIN'
+                      ? 'Welcome back'
+                      : 'Sign in to C-web'}
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1">
+              {stage.startsWith('FORGOT')
+                ? 'Verify your identity using a one-time email code.'
+                : 'Access your achievement portfolio securely.'}
+            </p>
+          </div>
           {/* Floating Segmented Switcher + Step Dots */}
           {stage === 'STEP1' && roleTab !== 'ADMIN' && !IS_ADMIN_PORTAL ? (
             <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-zinc-100 rounded-2xl mb-5 border border-zinc-200/70">
